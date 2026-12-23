@@ -193,3 +193,5 @@ npm run dev
 #### Lựa chọn B: Triển khai Frontend lên GitHub Pages
 1. Nếu dùng GitHub Pages, bạn có thể đẩy nội dung thư mục `frontend` ra nhánh `gh-pages` (hoặc cấu hình GitHub Actions triển khai thư mục `frontend`).
 2. Lưu ý trên GitHub Pages: Tên miền gốc trong `CORS_ORIGINS` trên Render chỉ bao gồm giao thức và tên miền chính (ví dụ `https://username.github.io`, không ghi phần `/ten-repo` phía sau vì trình duyệt gửi header `Origin` chỉ gồm `https://username.github.io`).
+#   q u a n - l y - l o p - t o a n  
+ 
