@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Không gian Học sinh - Quản lý Lớp Toán</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div id="toastContainer" class="toast-container"></div>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-block">
+        <h1 class="brand-title">Lớp Toán Thầy/Cô</h1>
+        <span id="studentHeaderInfo" class="brand-user">Đang tải thông tin học sinh...</span>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="openChangePinBtn" class="btn btn-secondary">Đổi mật mã</button>
+        <button type="button" id="logoutBtn" class="btn btn-danger-outline">Đăng xuất</button>
+      </div>
+    </div>
+
+    <nav class="nav-bar" aria-label="Điều hướng học sinh">
+      <div class="nav-inner">
+        <button type="button" class="nav-tab active" data-tab="progress">Buổi học (12 buổi)</button>
+        <button type="button" class="nav-tab" data-tab="schedule">Lịch học & Điểm thử</button>
+        <button type="button" class="nav-tab" data-tab="homework">Bài tập về nhà</button>
+        <button type="button" class="nav-tab" data-tab="materials">Kho tài liệu</button>
+      </div>
+    </nav>
+  </header>
+
+  <main class="main-container">
+    <!-- Tab 1: Thong ke buoi hoc chu ky 12 buoi va lich su -->
+    <section id="tab-progress" class="tab-panel">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Thống kê buổi học cá nhân</h2>
+          <p class="section-note">Thời gian điểm danh ghi nhận theo múi giờ Việt Nam (UTC+7)</p>
+        </div>
+        <button type="button" id="refreshOverviewBtn" class="btn btn-secondary">Tải lại dữ liệu</button>
+      </div>
+
+      <div id="studentCycleSummaryCard" class="card">
+        <p class="card-meta">Đang tải tiến độ chu kỳ học...</p>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Các buổi đã học trong chu kỳ hiện tại</h3>
+        <div id="studentCurrentSessionsList"></div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Lịch sử các chu kỳ 12 buổi trước đó</h3>
+        <div id="studentHistoryCyclesList"></div>
+      </div>
+    </section>
+
+    <!-- Tab 2: Lich hoc co dinh va diem kiem tra thu -->
+    <section id="tab-schedule" class="tab-panel hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Lịch học tại chỗ thầy & Điểm kiểm tra thử</h2>
+          <p class="section-note">Theo dõi lịch học hàng tuần và kết quả các bài thi thử</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Lịch học cố định hàng tuần</h3>
+        <div id="studentSchedulesContainer"></div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Kết quả điểm kiểm tra thử</h3>
+        <div id="studentMockScoresContainer"></div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Bai tap ve nha va Nop bai -->
+    <section id="tab-homework" class="tab-panel hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Bài tập về nhà được giao</h2>
+          <p class="section-note">Chụp trực tiếp hoặc chọn nhiều ảnh bài làm (tự động tối ưu dung lượng 4G). Hạn nộp tính theo giờ Việt Nam (UTC+7).</p>
+        </div>
+        <button type="button" id="refreshStudentHwBtn" class="btn btn-secondary">Tải lại BTVN</button>
+      </div>
+
+      <div id="studentHomeworkList"></div>
+    </section>
+
+    <!-- Tab 4: Kho tai lieu hoc tap -->
+    <section id="tab-materials" class="tab-panel hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Kho tài liệu học tập</h2>
+          <p id="studentMaterialPermissionNote" class="section-note">Đang kiểm tra quyền truy cập tài liệu...</p>
+        </div>
+      </div>
+
+      <div id="studentGradeTabs" class="grade-tabs hidden">
+        <button type="button" class="grade-tab-btn" data-grade="6">Lớp 6</button>
+        <button type="button" class="grade-tab-btn" data-grade="7">Lớp 7</button>
+        <button type="button" class="grade-tab-btn" data-grade="8">Lớp 8</button>
+        <button type="button" class="grade-tab-btn" data-grade="9">Lớp 9</button>
+      </div>
+
+      <div class="filter-bar">
+        <div class="filter-item">
+          <label class="form-label" for="studentMaterialSearchInput">Tìm tài liệu theo ghi chú</label>
+          <input
+            type="text"
+            id="studentMaterialSearchInput"
+            class="form-control"
+            placeholder="Nhập từ khóa tên tài liệu hoặc trường..."
+          >
+        </div>
+        <button type="button" id="studentMaterialSearchBtn" class="btn btn-primary">Tìm tài liệu</button>
+      </div>
+
+      <div id="studentMaterialsList"></div>
+    </section>
+  </main>
+
+  <!-- Modal Nop / Bo sung anh Bai tap ve nha -->
+  <div id="submitHomeworkModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="submitHwModalTitle" class="modal-title">Nộp bài tập về nhà</h3>
+        <button type="button" id="closeSubmitHwModalBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <div class="modal-body">
+        <p id="submitHwModalDesc" class="card-meta"></p>
+
+        <div class="form-group">
+          <label class="form-label">Thêm ảnh bài đã làm</label>
+          <div class="btn-group-stack-mobile">
+            <button type="button" id="hwTakePhotoBtn" class="btn btn-primary">Chụp ảnh trực tiếp</button>
+            <button type="button" id="hwPickGalleryBtn" class="btn btn-secondary">Chọn nhiều ảnh từ máy</button>
+          </div>
+          <input type="file" id="hwCameraInput" class="hidden" accept="image/*" capture="environment">
+          <input type="file" id="hwGalleryInput" class="hidden" accept=".jpg,.jpeg,.png,.webp,image/*" multiple>
+          <span class="form-hint">Ảnh sẽ tự động thu gọn về tối đa 1280px để gửi nhanh qua mạng di động.</span>
+        </div>
+
+        <div id="hwModeGroup" class="form-group hidden">
+          <label class="form-label" for="hwSubmitModeSelect">Hình thức cập nhật bài đã nộp</label>
+          <select id="hwSubmitModeSelect" class="form-control">
+            <option value="append">Bổ sung thêm ảnh mới vào bài đã nộp</option>
+            <option value="replace">Nộp lại từ đầu (xóa toàn bộ ảnh cũ)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Danh sách ảnh chuẩn bị gửi (<span id="stagedImagesCount">0</span> ảnh)</label>
+          <div id="stagedHomeworkPreviewGrid" class="thumb-grid"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="cancelSubmitHwBtn" class="btn btn-secondary">Hủy</button>
+        <button type="button" id="confirmSubmitHwBtn" class="btn btn-primary">Gửi bài làm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Doi mat ma 6 so -->
+  <div id="changePinModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title">Đổi mật mã 6 chữ số</h3>
+        <button type="button" id="closeChangePinBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="changePinForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="oldPinInput">Mật mã hiện tại (6 số)</label>
+            <input type="password" id="oldPinInput" class="form-control pin-input" inputmode="numeric" maxlength="6" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="newPinInput">Mật mã mới (6 số)</label>
+            <input type="password" id="newPinInput" class="form-control pin-input" inputmode="numeric" maxlength="6" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="confirmPinInput">Xác nhận mật mã mới (6 số)</label>
+            <input type="password" id="confirmPinInput" class="form-control pin-input" inputmode="numeric" maxlength="6" required>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="cancelChangePinBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="submitChangePinBtn" class="btn btn-primary">Lưu mật mã mới</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Xac nhan thao tac -->
+  <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="confirmModalTitle" class="modal-title">Xác nhận</h3>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="confirmModalCancelBtn" class="btn btn-secondary">Hủy</button>
+        <button type="button" id="confirmModalAcceptBtn" class="btn btn-danger">Xác nhận</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightbox phong to anh -->
+  <div id="imageLightbox" class="lightbox-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-toolbar">
+      <span id="lightboxCaption" class="lightbox-caption">Ảnh phóng to</span>
+      <button type="button" id="lightboxCloseBtn" class="btn btn-secondary">Đóng ảnh</button>
+    </div>
+    <img id="lightboxImage" class="lightbox-img" src="" alt="Ảnh phóng to">
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/common.js"></script>
+  <script src="js/imageCompressor.js"></script>
+  <script src="js/student.js"></script>
+</body>
+</html>

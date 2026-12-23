@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Đăng nhập - Quản lý Lớp Toán</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div id="toastContainer" class="toast-container"></div>
+
+  <main class="auth-wrapper">
+    <section class="auth-card">
+      <h1 class="auth-title">Quản lý Lớp học thêm Toán</h1>
+      <p class="auth-subtitle">Hệ thống theo dõi buổi học, BTVN và tài liệu Lớp 6 - Lớp 9</p>
+
+      <form id="loginForm" novalidate>
+        <div class="form-group">
+          <label class="form-label" for="usernameInput">Tên đăng nhập</label>
+          <input
+            type="text"
+            id="usernameInput"
+            class="form-control"
+            placeholder="Nhập tên đăng nhập"
+            autocomplete="username"
+            autocapitalize="none"
+            required
+          >
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="pinInput">Mật mã 6 chữ số</label>
+          <input
+            type="password"
+            id="pinInput"
+            class="form-control pin-input"
+            placeholder="000000"
+            inputmode="numeric"
+            pattern="[0-9]{6}"
+            maxlength="6"
+            autocomplete="current-password"
+            required
+          >
+          <span class="form-hint">Chỉ nhập đúng 6 chữ số từ 0 đến 9.</span>
+        </div>
+
+        <button type="submit" id="loginSubmitBtn" class="btn btn-primary btn-block">
+          Đăng nhập vào hệ thống
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <script src="js/config.js"></script>
+  <script src="js/common.js"></script>
+  <script src="js/login.js"></script>
+</body>
+</html>

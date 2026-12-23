@@ -1,0 +1,22 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Khoi chay He thong Quan ly Lop Toan (Dev)",
+      "type": "npm",
+      "script": "dev",
+      "isBackground": true,
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Khoi tao CSDL & Tai khoan Admin 6 so",
+      "type": "npm",
+      "script": "seed-admin",
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quản trị Giáo viên - Quản lý Lớp Toán</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <div id="toastContainer" class="toast-container"></div>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-block">
+        <h1 class="brand-title">Quản lý Lớp Toán (Lớp 6 - Lớp 9)</h1>
+        <span id="adminHeaderInfo" class="brand-user">Tài khoản Giáo viên</span>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="openChangePinBtn" class="btn btn-secondary">Đổi mật mã</button>
+        <button type="button" id="logoutBtn" class="btn btn-danger-outline">Đăng xuất</button>
+      </div>
+    </div>
+
+    <nav class="nav-bar" aria-label="Điều hướng quản trị">
+      <div class="nav-inner">
+        <button type="button" class="nav-tab active" data-tab="calendar">Lịch dạy & Điểm danh</button>
+        <button type="button" class="nav-tab" data-tab="tuition">Chu kỳ 12 buổi & Học phí</button>
+        <button type="button" class="nav-tab" data-tab="students">Học sinh</button>
+        <button type="button" class="nav-tab" data-tab="homework">Bài tập về nhà</button>
+        <button type="button" class="nav-tab" data-tab="materials">Tài liệu học tập</button>
+      </div>
+    </nav>
+  </header>
+
+  <main class="main-container">
+    <!-- TAB 1: KHONG GIAN LICH DAY TRUC QUAN & DIEM DANH -->
+    <section id="tab-calendar" class="tab-panel">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Không gian lịch dạy & Điểm danh</h2>
+          <p class="section-note">Bấm trực tiếp vào buổi học trên lịch để điểm danh hoặc xem/sửa ảnh minh chứng (Múi giờ Việt Nam UTC+7).</p>
+        </div>
+        <button type="button" id="openQuickAttendanceBtn" class="btn btn-primary">
+          Điểm danh nhanh / Điểm danh bù
+        </button>
+      </div>
+
+      <div class="calendar-toolbar">
+        <div class="btn-group">
+          <button type="button" id="calModeWeekBtn" class="btn btn-primary">Xem theo Tuần</button>
+          <button type="button" id="calModeMonthBtn" class="btn btn-secondary">Xem theo Tháng</button>
+        </div>
+
+        <div class="calendar-nav-row">
+          <button type="button" id="calPrevBtn" class="btn btn-secondary">Trước</button>
+          <span id="calRangeLabel" class="calendar-range-label">Đang tải lịch...</span>
+          <button type="button" id="calNextBtn" class="btn btn-secondary">Tiếp</button>
+        </div>
+
+        <button type="button" id="calTodayBtn" class="btn btn-secondary">Hôm nay</button>
+      </div>
+
+      <!-- Tren may tinh hien thi luoi 7 cot; tren dien thoai tu dong chuyen sang danh sach the doc theo ngay -->
+      <div id="calendarDesktopGrid" class="calendar-grid-desktop"></div>
+      <div id="calendarMobileList" class="calendar-mobile-list"></div>
+    </section>
+
+    <!-- TAB 2: THONG KE BUOI HOC & CHU KY 12 BUOI THU HOC PHI -->
+    <section id="tab-tuition" class="tab-panel hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Theo dõi chu kỳ 12 buổi & Thu học phí</h2>
+          <p class="section-note">Học sinh đạt đủ hoặc vượt 12 buổi được tự động đưa lên đầu danh sách và đánh dấu nổi bật.</p>
+        </div>
+        <div class="btn-group">
+          <button type="button" id="tuitionFilterAllBtn" class="btn btn-primary">Tất cả học sinh</button>
+          <button type="button" id="tuitionFilterDueBtn" class="btn btn-secondary">
+            Cần thu học phí (<span id="dueCountLabel">0</span>)
+          </button>
+        </div>
+      </div>
+
+      <div id="tuitionStatsList" class="student-grid"></div>
+    </section>
+
+    <!-- TAB 3: QUAN LY HOC SINH -->
+    <section id="tab-students" class="tab-panel hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Quản lý danh sách học sinh</h2>
+          <p class="section-note">Quản lý hồ sơ, SĐT phụ huynh, lịch học cố định, điểm kiểm tra thử và tài khoản 6 số.</p>
+        </div>
+        <button type="button" id="openAddStudentBtn" class="btn btn-primary">Thêm học sinh mới</button>
+      </div>
+
+      <div class="filter-bar">
+        <div class="filter-item">
+          <label class="form-label" for="studentSearchInput">Tìm theo họ tên / tài khoản</label>
+          <input type="text" id="studentSearchInput" class="form-control" placeholder="Nhập tên học sinh...">
+        </div>
+        <div class="filter-item">
+          <label class="form-label" for="studentGradeFilter">Lọc theo lớp</label>
+          <select id="studentGradeFilter" class="form-control">
+            <option value="">Tất cả khối (Lớp 6 - 9)</option>
+            <option value="6">Lớp 6</option>
+            <option value="7">Lớp 7</option>
+            <option value="8">Lớp 8</option>
+            <option value="9">Lớp 9</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label class="form-label" for="studentSchoolFilter">Lọc theo trường</label>
+          <input type="text" id="studentSchoolFilter" class="form-control" placeholder="Nhập tên trường...">
+        </div>
+        <button type="button" id="applyStudentFilterBtn" class="btn btn-primary">Lọc danh sách</button>
+      </div>
+
+      <div id="studentsListContainer" class="student-grid"></div>
+    </section>
+
+    <!-- TAB 4: QUAN LY BAI TAP VE NHA -->
+    <section id="tab-homework" class="tab-panel hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Quản lý Bài tập về nhà (BTVN)</h2>
+          <p class="section-note">Giao bài theo khối hoặc từng học sinh, xem ảnh bài nộp và ghi nhận xét (Hạn nộp UTC+7).</p>
+        </div>
+        <button type="button" id="openCreateHomeworkBtn" class="btn btn-primary">Giao BTVN mới</button>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Danh sách các đợt BTVN đã giao</h3>
+        <div id="adminHomeworksSummaryList"></div>
+      </div>
+
+      <div class="section-header">
+        <h3 class="section-title">Danh sách bài nộp của học sinh</h3>
+      </div>
+
+      <div class="filter-bar">
+        <div class="filter-item">
+          <label class="form-label" for="subFilterHomework">Bài tập</label>
+          <select id="subFilterHomework" class="form-control">
+            <option value="">Tất cả bài tập</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label class="form-label" for="subFilterGrade">Khối lớp</label>
+          <select id="subFilterGrade" class="form-control">
+            <option value="">Tất cả khối</option>
+            <option value="6">Lớp 6</option>
+            <option value="7">Lớp 7</option>
+            <option value="8">Lớp 8</option>
+            <option value="9">Lớp 9</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label class="form-label" for="subFilterStudent">Học sinh</label>
+          <select id="subFilterStudent" class="form-control">
+            <option value="">Tất cả học sinh</option>
+          </select>
+        </div>
+        <div class="filter-item">
+          <label class="form-label" for="subFilterStatus">Trạng thái nộp</label>
+          <select id="subFilterStatus" class="form-control">
+            <option value="">Tất cả trạng thái</option>
+            <option value="submitted">Đã nộp - chờ kiểm tra</option>
+            <option value="pending">Chưa nộp</option>
+            <option value="reviewed">Đã kiểm tra</option>
+          </select>
+        </div>
+        <button type="button" id="applySubmissionFilterBtn" class="btn btn-primary">Lọc bài nộp</button>
+      </div>
+
+      <div id="adminSubmissionsList"></div>
+    </section>
+
+    <!-- TAB 5: QUAN LY TAI LIEU HOC TAP (4 MUC LOP 6, 7, 8, 9) -->
+    <section id="tab-materials" class="tab-panel hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Kho tài liệu học tập (Lớp 6 - Lớp 9)</h2>
+          <p class="section-note">Hỗ trợ ảnh (.jpg, .jpeg, .png, .webp tối đa 5 MB) và tệp Word (.doc, .docx tối đa 15 MB).</p>
+        </div>
+        <button type="button" id="openUploadMaterialBtn" class="btn btn-primary">Tải tài liệu mới lên</button>
+      </div>
+
+      <div class="card">
+        <label class="checkbox-row" for="allowCrossGradeCheckbox">
+          <input type="checkbox" id="allowCrossGradeCheckbox">
+          <span>Cho phép học sinh chuyển xem và tải tài liệu của cả 4 mục (Lớp 6 đến Lớp 9)</span>
+        </label>
+      </div>
+
+      <div id="adminMaterialGradeTabs" class="grade-tabs">
+        <button type="button" class="grade-tab-btn active" data-grade="6">Mục Lớp 6</button>
+        <button type="button" class="grade-tab-btn" data-grade="7">Mục Lớp 7</button>
+        <button type="button" class="grade-tab-btn" data-grade="8">Mục Lớp 8</button>
+        <button type="button" class="grade-tab-btn" data-grade="9">Mục Lớp 9</button>
+      </div>
+
+      <div class="filter-bar">
+        <div class="filter-item">
+          <label class="form-label" for="adminMaterialSearchInput">Tìm tài liệu theo ghi chú</label>
+          <input
+            type="text"
+            id="adminMaterialSearchInput"
+            class="form-control"
+            placeholder="Ví dụ: Đề cương giữa kỳ Toán 9..."
+          >
+        </div>
+        <button type="button" id="adminMaterialSearchBtn" class="btn btn-primary">Tìm kiếm</button>
+      </div>
+
+      <div id="adminMaterialsList"></div>
+    </section>
+  </main>
+
+  <!-- MODAL 1: DIEM DANH BUOI HOC / SUA BUOI DIEM DANH -->
+  <div id="attendanceModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="attendanceModalTitle" class="modal-title">Điểm danh buổi học</h3>
+        <button type="button" id="closeAttendanceModalBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="attendanceForm">
+        <div class="modal-body">
+          <input type="hidden" id="attSessionIdInput">
+          <input type="hidden" id="attRequestIdInput">
+
+          <div class="form-group">
+            <label class="form-label" for="attStudentSelect">Học sinh</label>
+            <select id="attStudentSelect" class="form-control" required></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="attScheduleSlotInput">Khung giờ ca học (tùy chọn)</label>
+            <input type="text" id="attScheduleSlotInput" class="form-control" placeholder="Ví dụ: 17:30 - 19:00">
+          </div>
+
+          <div class="form-group">
+            <label class="checkbox-row" for="attCustomTimeCheckbox">
+              <input type="checkbox" id="attCustomTimeCheckbox">
+              <span>Tự chọn ngày giờ (dùng khi điểm danh bù hoặc chỉnh sửa giờ học)</span>
+            </label>
+          </div>
+
+          <div id="attDatetimeGroup" class="form-group hidden">
+            <label class="form-label" for="attDatetimeInput">Ngày giờ điểm danh (Múi giờ Việt Nam UTC+7)</label>
+            <input type="datetime-local" id="attDatetimeInput" class="form-control">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Ảnh minh chứng buổi học</label>
+            <div class="btn-group-stack-mobile">
+              <button type="button" id="attTakePhotoBtn" class="btn btn-primary">Chụp ảnh bằng camera</button>
+              <button type="button" id="attPickGalleryBtn" class="btn btn-secondary">Chọn ảnh có sẵn từ máy</button>
+            </div>
+            <input type="file" id="attCameraInput" class="hidden" accept="image/*" capture="environment">
+            <input type="file" id="attGalleryInput" class="hidden" accept=".jpg,.jpeg,.png,.webp,image/*">
+            <span class="form-hint">Ảnh tự động thu nhỏ cạnh dài tối đa 1280px giúp tải nhanh trên 4G.</span>
+
+            <div id="attImagePreviewBox" class="preview-box hidden">
+              <img id="attImagePreviewEl" class="preview-img" src="" alt="Xem trước ảnh điểm danh">
+              <div class="btn-group">
+                <button type="button" id="attZoomPreviewBtn" class="btn btn-secondary">Xem phóng to</button>
+                <button type="button" id="attRemoveImageBtn" class="btn btn-danger-outline">Xóa ảnh này</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="attNoteInput">Ghi chú ngắn cho buổi học</label>
+            <input type="text" id="attNoteInput" class="form-control" placeholder="Ví dụ: Ôn tập hệ phương trình bậc nhất...">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="deleteAttendanceSessionBtn" class="btn btn-danger hidden">Xóa buổi điểm danh</button>
+          <button type="button" id="cancelAttendanceModalBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="saveAttendanceBtn" class="btn btn-primary">Lưu điểm danh</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: CHI TIET CHU KY 12 BUOI & LICH SU HOC PHI CUA 1 HOC SINH -->
+  <div id="studentTuitionDetailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="tuitionDetailModalTitle" class="modal-title">Chi tiết buổi học của học sinh</h3>
+        <button type="button" id="closeTuitionDetailModalBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <div class="modal-body" id="tuitionDetailModalBody"></div>
+      <div class="modal-footer">
+        <button type="button" id="closeTuitionDetailFooterBtn" class="btn btn-secondary">Đóng cửa sổ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: THEM / SUA HO SO HOC SINH -->
+  <div id="studentFormModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="studentFormModalTitle" class="modal-title">Thêm học sinh mới</h3>
+        <button type="button" id="closeStudentFormModalBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="studentForm">
+        <div class="modal-body">
+          <input type="hidden" id="stIdInput">
+
+          <div class="form-group">
+            <label class="form-label" for="stFullNameInput">Họ và tên học sinh *</label>
+            <input type="text" id="stFullNameInput" class="form-control" placeholder="Ví dụ: Nguyễn Minh Quân" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="stGradeSelect">Khối lớp *</label>
+            <select id="stGradeSelect" class="form-control" required>
+              <option value="6">Lớp 6</option>
+              <option value="7">Lớp 7</option>
+              <option value="8">Lớp 8</option>
+              <option value="9">Lớp 9</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="stSchoolInput">Trường đang học</label>
+            <input type="text" id="stSchoolInput" class="form-control" placeholder="Ví dụ: THCS Lê Quý Đôn">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="stParentPhoneInput">Số điện thoại phụ huynh (liên hệ học phí - không bắt buộc)</label>
+            <input type="tel" id="stParentPhoneInput" class="form-control" placeholder="Ví dụ: 0912345678 (Mẹ Quân)">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="stStudentPhoneInput">Số điện thoại học sinh (không bắt buộc)</label>
+            <input type="tel" id="stStudentPhoneInput" class="form-control" placeholder="Ví dụ: 0987654321">
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="stAddressInput">Địa chỉ</label>
+            <input type="text" id="stAddressInput" class="form-control" placeholder="Nhập địa chỉ nhà...">
+          </div>
+
+          <hr class="divider">
+
+          <div class="form-group">
+            <label class="form-label" for="stUsernameInput">Tên đăng nhập của học sinh *</label>
+            <input
+              type="text"
+              id="stUsernameInput"
+              class="form-control"
+              placeholder="Viết liền không dấu, ví dụ: minhquan9a"
+              autocapitalize="none"
+              required
+            >
+          </div>
+
+          <div id="stInitialPinGroup" class="form-group">
+            <label class="form-label" for="stPinInput">Mật mã 6 chữ số ban đầu *</label>
+            <input
+              type="text"
+              id="stPinInput"
+              class="form-control pin-input"
+              placeholder="123456"
+              inputmode="numeric"
+              maxlength="6"
+            >
+            <span class="form-hint">Gồm đúng 6 chữ số (0-9) để học sinh đăng nhập xem buổi học và nộp BTVN.</span>
+          </div>
+
+          <hr class="divider">
+
+          <div class="form-group">
+            <div class="card-header-row">
+              <label class="form-label">Lịch học cố định tại chỗ giáo viên</label>
+              <button type="button" id="addScheduleRowBtn" class="btn btn-secondary">Thêm buổi học</button>
+            </div>
+            <div id="scheduleRowsContainer" class="dynamic-list"></div>
+          </div>
+
+          <hr class="divider">
+
+          <div class="form-group">
+            <div class="card-header-row">
+              <label class="form-label">Điểm kiểm tra thử (nhiều lần kiểm tra)</label>
+              <button type="button" id="addMockScoreRowBtn" class="btn btn-secondary">Thêm điểm kiểm tra</button>
+            </div>
+            <div id="mockScoreRowsContainer" class="dynamic-list"></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="cancelStudentFormBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="saveStudentFormBtn" class="btn btn-primary">Lưu thông tin học sinh</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 4: DAT LAI MAT MA 6 SO CHO HOC SINH -->
+  <div id="resetStudentPinModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="resetPinModalTitle" class="modal-title">Đặt lại mật mã 6 số</h3>
+        <button type="button" id="closeResetPinModalBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="resetStudentPinForm">
+        <div class="modal-body">
+          <input type="hidden" id="resetPinStudentIdInput">
+          <p id="resetPinStudentDesc" class="card-meta"></p>
+          <div class="form-group">
+            <label class="form-label" for="resetPinNewInput">Nhập mật mã 6 chữ số mới</label>
+            <input
+              type="text"
+              id="resetPinNewInput"
+              class="form-control pin-input"
+              placeholder="000000"
+              inputmode="numeric"
+              maxlength="6"
+              required
+            >
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="cancelResetPinBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="confirmResetPinBtn" class="btn btn-primary">Đặt lại mật mã</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 5: GIAO BAI TAP VE NHA MOI -->
+  <div id="createHomeworkModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title">Giao Bài tập về nhà mới</h3>
+        <button type="button" id="closeCreateHwModalBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="createHomeworkForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="hwTitleInput">Tiêu đề bài tập *</label>
+            <input type="text" id="hwTitleInput" class="form-control" placeholder="Ví dụ: BTVN Tuần 12 - Định lý Vi-ét" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="hwDescInput">Nội dung yêu cầu *</label>
+            <textarea id="hwDescInput" class="form-control" placeholder="Nhập hướng dẫn hoặc danh sách bài tập cần hoàn thành..." required></textarea>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="hwDueAtInput">Hạn nộp bài (Múi giờ Việt Nam UTC+7) *</label>
+            <input type="datetime-local" id="hwDueAtInput" class="form-control" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="hwTargetTypeSelect">Đối tượng nhận bài tập *</label>
+            <select id="hwTargetTypeSelect" class="form-control">
+              <option value="grade">Giao theo cả khối lớp (6, 7, 8 hoặc 9)</option>
+              <option value="custom">Chọn riêng từng học sinh</option>
+            </select>
+          </div>
+
+          <div id="hwTargetGradeGroup" class="form-group">
+            <label class="form-label" for="hwTargetGradeSelect">Chọn khối lớp</label>
+            <select id="hwTargetGradeSelect" class="form-control">
+              <option value="6">Khối Lớp 6</option>
+              <option value="7">Khối Lớp 7</option>
+              <option value="8">Khối Lớp 8</option>
+              <option value="9">Khối Lớp 9</option>
+            </select>
+          </div>
+
+          <div id="hwTargetCustomGroup" class="form-group hidden">
+            <label class="form-label">Đánh dấu chọn các học sinh cần giao</label>
+            <div id="hwCustomStudentsChecklist" class="dynamic-list"></div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">Đính kèm ảnh đề bài (tùy chọn)</label>
+            <div class="btn-group-stack-mobile">
+              <button type="button" id="hwAttachCameraBtn" class="btn btn-secondary">Chụp ảnh đề bài</button>
+              <button type="button" id="hwAttachGalleryBtn" class="btn btn-secondary">Chọn ảnh đề từ máy</button>
+            </div>
+            <input type="file" id="hwAttachCameraInput" class="hidden" accept="image/*" capture="environment">
+            <input type="file" id="hwAttachGalleryInput" class="hidden" accept=".jpg,.jpeg,.png,.webp,image/*">
+
+            <div id="hwAttachPreviewBox" class="preview-box hidden">
+              <img id="hwAttachPreviewImg" class="preview-img" src="" alt="Ảnh đề bài">
+              <button type="button" id="hwRemoveAttachBtn" class="btn btn-danger-outline">Bỏ ảnh đính kèm</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="cancelCreateHwBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="submitCreateHwBtn" class="btn btn-primary">Giao bài tập</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 6: TAI LEN TAI LIEU HOC TAP -->
+  <div id="uploadMaterialModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title">Tải tài liệu học tập lên hệ thống</h3>
+        <button type="button" id="closeUploadMaterialBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="uploadMaterialForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="matGradeSelect">Chọn mục khối lớp *</label>
+            <select id="matGradeSelect" class="form-control" required>
+              <option value="6">Mục Lớp 6</option>
+              <option value="7">Mục Lớp 7</option>
+              <option value="8">Mục Lớp 8</option>
+              <option value="9">Mục Lớp 9</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="matNoteInput">Ghi chú / Tên hiển thị tài liệu *</label>
+            <input
+              type="text"
+              id="matNoteInput"
+              class="form-control"
+              placeholder="Ví dụ: Tài liệu KTCK Toán lớp 9 trường ABC"
+              required
+            >
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="matFileInput">Chọn tệp hình ảnh hoặc Word *</label>
+            <input
+              type="file"
+              id="matFileInput"
+              class="form-control"
+              accept=".jpg,.jpeg,.png,.webp,.doc,.docx"
+              required
+            >
+            <span class="form-hint">Hình ảnh (.jpg, .jpeg, .png, .webp): tối đa 5 MB. Tệp Word (.doc, .docx): tối đa 15 MB.</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="cancelUploadMaterialBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="submitUploadMaterialBtn" class="btn btn-primary">Tải tài liệu lên</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 7: SUA GHI CHU TAI LIEU -->
+  <div id="editMaterialModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title">Chỉnh sửa thông tin tài liệu</h3>
+        <button type="button" id="closeEditMaterialBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="editMaterialForm">
+        <div class="modal-body">
+          <input type="hidden" id="editMatIdInput">
+          <div class="form-group">
+            <label class="form-label" for="editMatGradeSelect">Mục khối lớp</label>
+            <select id="editMatGradeSelect" class="form-control" required>
+              <option value="6">Mục Lớp 6</option>
+              <option value="7">Mục Lớp 7</option>
+              <option value="8">Mục Lớp 8</option>
+              <option value="9">Mục Lớp 9</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="editMatNoteInput">Ghi chú / Tên hiển thị *</label>
+            <input type="text" id="editMatNoteInput" class="form-control" required>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="cancelEditMaterialBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="submitEditMaterialBtn" class="btn btn-primary">Lưu thay đổi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 8: DOI MAT MA 6 SO CUA ADMIN -->
+  <div id="changePinModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title">Đổi mật mã 6 chữ số</h3>
+        <button type="button" id="closeChangePinBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="changePinForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="oldPinInput">Mật mã hiện tại (6 số)</label>
+            <input type="password" id="oldPinInput" class="form-control pin-input" inputmode="numeric" maxlength="6" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="newPinInput">Mật mã mới (6 số)</label>
+            <input type="password" id="newPinInput" class="form-control pin-input" inputmode="numeric" maxlength="6" required>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="confirmPinInput">Xác nhận mật mã mới (6 số)</label>
+            <input type="password" id="confirmPinInput" class="form-control pin-input" inputmode="numeric" maxlength="6" required>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="cancelChangePinBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="submitChangePinBtn" class="btn btn-primary">Lưu mật mã mới</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL XAC NHAN DUNG CHUNG -->
+  <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="confirmModalTitle" class="modal-title">Xác nhận thao tác</h3>
+      </div>
+      <div class="modal-body">
+        <p id="confirmModalMessage"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="confirmModalCancelBtn" class="btn btn-secondary">Hủy</button>
+        <button type="button" id="confirmModalAcceptBtn" class="btn btn-danger">Xác nhận</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIGHTBOX XEM PHONG TO ANH -->
+  <div id="imageLightbox" class="lightbox-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-toolbar">
+      <span id="lightboxCaption" class="lightbox-caption">Ảnh phóng to</span>
+      <button type="button" id="lightboxCloseBtn" class="btn btn-secondary">Đóng ảnh</button>
+    </div>
+    <img id="lightboxImage" class="lightbox-img" src="" alt="Ảnh phóng to">
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/common.js"></script>
+  <script src="js/imageCompressor.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>
