@@ -237,7 +237,32 @@
     pendingConfirmAction = null;
   }
 
+  function syncBodyModalLock() {
+    const anyOpen = Array.from(document.querySelectorAll('.modal-backdrop, .lightbox-backdrop')).some(
+      (el) => !el.classList.contains('hidden')
+    );
+    document.body.classList.toggle('modal-open', anyOpen);
+  }
+
   function bindGlobalModals() {
+    // Tu dong khoa cuon trang nen va dua cuon hop thoai ve dau moi khi mo modal
+    const modalNodes = document.querySelectorAll('.modal-backdrop, .lightbox-backdrop');
+    if (typeof MutationObserver !== 'undefined') {
+      const observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          if (m.type === 'attributes' && m.attributeName === 'class') {
+            const el = m.target;
+            if (!el.classList.contains('hidden')) {
+              const bodyEl = el.querySelector('.modal-body');
+              if (bodyEl) bodyEl.scrollTop = 0;
+            }
+          }
+        }
+        syncBodyModalLock();
+      });
+      modalNodes.forEach((node) => observer.observe(node, { attributes: true, attributeFilter: ['class'] }));
+    }
+
     const closeLbBtn = document.getElementById('lightboxCloseBtn');
     const lbBackdrop = document.getElementById('imageLightbox');
     if (closeLbBtn) {

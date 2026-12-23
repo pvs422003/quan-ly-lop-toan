@@ -2,8 +2,8 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Không gian Học sinh - Quản lý Lớp Toán</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Cổng Học sinh - Lớp Toán</title>
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
@@ -12,24 +12,39 @@
   <header class="app-header">
     <div class="header-inner">
       <div class="brand-block">
-        <h1 class="brand-title">Lớp Toán Thầy/Cô</h1>
+        <div class="brand-title-row">
+          <h1 class="brand-title">Lớp Toán Thầy/Cô</h1>
+          <span class="role-pill role-pill-student">Học sinh</span>
+        </div>
         <span id="studentHeaderInfo" class="brand-user">Đang tải thông tin học sinh...</span>
       </div>
       <div class="header-actions">
-        <button type="button" id="openChangePinBtn" class="btn btn-secondary">Đổi mật mã</button>
-        <button type="button" id="logoutBtn" class="btn btn-danger-outline">Đăng xuất</button>
+        <button type="button" id="openChangePinBtn" class="btn btn-secondary btn-header">Đổi mã</button>
+        <button type="button" id="logoutBtn" class="btn btn-danger-outline btn-header">Thoát</button>
       </div>
     </div>
-
-    <nav class="nav-bar" aria-label="Điều hướng học sinh">
-      <div class="nav-inner">
-        <button type="button" class="nav-tab active" data-tab="progress">Buổi học (12 buổi)</button>
-        <button type="button" class="nav-tab" data-tab="schedule">Lịch học & Điểm thử</button>
-        <button type="button" class="nav-tab" data-tab="homework">Bài tập về nhà</button>
-        <button type="button" class="nav-tab" data-tab="materials">Kho tài liệu</button>
-      </div>
-    </nav>
   </header>
+
+  <nav class="nav-bar" aria-label="Điều hướng học sinh">
+    <div class="nav-inner nav-inner-4">
+      <button type="button" class="nav-tab active" data-tab="progress">
+        <span class="nav-label-mobile">Buổi học</span>
+        <span class="nav-label-desktop">Buổi đã học (12 buổi)</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="schedule">
+        <span class="nav-label-mobile">Lịch & Điểm</span>
+        <span class="nav-label-desktop">Lịch học & Điểm thử</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="homework">
+        <span class="nav-label-mobile">BTVN</span>
+        <span class="nav-label-desktop">Bài tập về nhà</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="materials">
+        <span class="nav-label-mobile">Tài liệu</span>
+        <span class="nav-label-desktop">Kho tài liệu</span>
+      </button>
+    </div>
+  </nav>
 
   <main class="main-container">
     <!-- Tab 1: Thong ke buoi hoc chu ky 12 buoi va lich su -->

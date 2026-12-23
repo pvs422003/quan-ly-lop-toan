@@ -133,6 +133,7 @@
         const target = btn.dataset.tab;
         tabBtns.forEach((b) => b.classList.toggle('active', b === btn));
         panels.forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${target}`));
+        window.scrollTo(0, 0);
 
         if (target === 'calendar') {
           await loadAllStudentsQuiet();
@@ -1415,10 +1416,14 @@
     document.getElementById('closeStudentFormModalBtn').addEventListener('click', closeStudentModal);
     document.getElementById('cancelStudentFormBtn').addEventListener('click', closeStudentModal);
     document.getElementById('addScheduleRowBtn').addEventListener('click', () => {
-      document.getElementById('scheduleRowsContainer').appendChild(createScheduleRowElement());
+      const row = createScheduleRowElement();
+      document.getElementById('scheduleRowsContainer').appendChild(row);
+      row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
     document.getElementById('addMockScoreRowBtn').addEventListener('click', () => {
-      document.getElementById('mockScoreRowsContainer').appendChild(createMockScoreRowElement());
+      const row = createMockScoreRowElement();
+      document.getElementById('mockScoreRowsContainer').appendChild(row);
+      row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     });
     document.getElementById('studentForm').addEventListener('submit', submitStudentForm);
 

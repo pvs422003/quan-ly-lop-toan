@@ -37,6 +37,7 @@
         const target = btn.dataset.tab;
         tabBtns.forEach((b) => b.classList.toggle('active', b === btn));
         panels.forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${target}`));
+        window.scrollTo(0, 0);
 
         if (target === 'homework') {
           loadStudentHomeworks();
@@ -90,7 +91,7 @@
     }
 
     const summaryCard = document.getElementById('studentCycleSummaryCard');
-    summaryCard.className = isDue ? 'card card-due' : 'card';
+    summaryCard.className = isDue ? 'card card-due' : 'card card-hero';
     summaryCard.innerHTML = `
       <div class="card-header-row">
         <div>

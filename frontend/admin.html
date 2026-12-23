@@ -2,7 +2,7 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Quản trị Giáo viên - Quản lý Lớp Toán</title>
   <link rel="stylesheet" href="css/styles.css">
 </head>
@@ -12,25 +12,43 @@
   <header class="app-header">
     <div class="header-inner">
       <div class="brand-block">
-        <h1 class="brand-title">Quản lý Lớp Toán (Lớp 6 - Lớp 9)</h1>
+        <div class="brand-title-row">
+          <h1 class="brand-title">Lớp Toán THCS</h1>
+          <span class="role-pill role-pill-admin">Quản trị</span>
+        </div>
         <span id="adminHeaderInfo" class="brand-user">Tài khoản Giáo viên</span>
       </div>
       <div class="header-actions">
-        <button type="button" id="openChangePinBtn" class="btn btn-secondary">Đổi mật mã</button>
-        <button type="button" id="logoutBtn" class="btn btn-danger-outline">Đăng xuất</button>
+        <button type="button" id="openChangePinBtn" class="btn btn-secondary btn-header">Đổi mã</button>
+        <button type="button" id="logoutBtn" class="btn btn-danger-outline btn-header">Thoát</button>
       </div>
     </div>
-
-    <nav class="nav-bar" aria-label="Điều hướng quản trị">
-      <div class="nav-inner">
-        <button type="button" class="nav-tab active" data-tab="calendar">Lịch dạy & Điểm danh</button>
-        <button type="button" class="nav-tab" data-tab="tuition">Chu kỳ 12 buổi & Học phí</button>
-        <button type="button" class="nav-tab" data-tab="students">Học sinh</button>
-        <button type="button" class="nav-tab" data-tab="homework">Bài tập về nhà</button>
-        <button type="button" class="nav-tab" data-tab="materials">Tài liệu học tập</button>
-      </div>
-    </nav>
   </header>
+
+  <nav class="nav-bar" aria-label="Điều hướng quản trị">
+    <div class="nav-inner nav-inner-5">
+      <button type="button" class="nav-tab active" data-tab="calendar">
+        <span class="nav-label-mobile">Lịch dạy</span>
+        <span class="nav-label-desktop">Lịch dạy & Điểm danh</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="tuition">
+        <span class="nav-label-mobile">12 buổi</span>
+        <span class="nav-label-desktop">Chu kỳ 12 buổi & Học phí</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="students">
+        <span class="nav-label-mobile">Học sinh</span>
+        <span class="nav-label-desktop">Quản lý Học sinh</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="homework">
+        <span class="nav-label-mobile">BTVN</span>
+        <span class="nav-label-desktop">Bài tập về nhà</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="materials">
+        <span class="nav-label-mobile">Tài liệu</span>
+        <span class="nav-label-desktop">Tài liệu học tập</span>
+      </button>
+    </div>
+  </nav>
 
   <main class="main-container">
     <!-- TAB 1: KHONG GIAN LICH DAY TRUC QUAN & DIEM DANH -->
