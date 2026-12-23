@@ -2,7 +2,7 @@
 // Khi trien khai Frontend tach roi len GitHub Pages hoac Vercel, thay PRODUCTION_API_BASE_URL
 // bang duong dan dich vu Render cua ban (vi du: 'https://quan-ly-lop-toan.onrender.com/api')
 (function initAppConfig() {
-  const PRODUCTION_API_BASE_URL = 'https://ten-dich-vu-cua-ban.onrender.com/api';
+  const PRODUCTION_API_BASE_URL = 'https://quan-ly-lop-toan.onrender.com/api';
 
   const host = window.location.hostname;
   const port = window.location.port;
