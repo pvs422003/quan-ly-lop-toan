@@ -31,6 +31,23 @@ async function runSchemaSql() {
      VALUES ('allow_cross_grade_materials', '1', ?)`,
     [now]
   );
+
+  // Tu dong bo sung cot session_type cho CSDL da khoi tao truoc do
+  const [cols] = await pool.query(
+    `SELECT COLUMN_NAME
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'attendance_sessions'
+       AND COLUMN_NAME = 'session_type'
+     LIMIT 1`
+  );
+  if (cols.length === 0) {
+    await pool.query(
+      `ALTER TABLE attendance_sessions
+       ADD COLUMN session_type ENUM('regular', 'extra', 'makeup') NOT NULL DEFAULT 'regular'
+       AFTER schedule_slot`
+    );
+  }
 }
 
 async function seedInitialAdmin({ username, pin, forceReset = false }) {

@@ -51,6 +51,12 @@
   function renderSessionItemHtml(sess) {
     const timeStr = formatVietnamDateTimeDisplay(sess.attended_at);
     const slotText = sess.schedule_slot ? ` (${escapeHtml(sess.schedule_slot)})` : '';
+    const typeBadge =
+      sess.session_type === 'extra'
+        ? '<span class="badge badge-grade">Tăng cường</span>'
+        : sess.session_type === 'makeup'
+          ? '<span class="badge badge-warning">Dạy bù</span>'
+          : '';
     const noteHtml = sess.note
       ? `<p class="card-meta"><strong>Ghi chú:</strong> ${escapeHtml(sess.note)}</p>`
       : '';
@@ -62,13 +68,16 @@
              </button>
            </div>
          </div>`
-      : '<p class="card-meta">Không có ảnh đính kèm.</p>';
+      : '<p class="card-meta">Chưa đính kèm ảnh minh chứng.</p>';
 
     return `
       <div class="card">
         <div class="card-header-row">
           <strong>Ngày giờ học: ${escapeHtml(timeStr)} (UTC+7)${slotText}</strong>
-          <span class="badge badge-success">Đã điểm danh</span>
+          <div class="btn-group">
+            <span class="badge badge-success">Đã điểm danh</span>
+            ${typeBadge}
+          </div>
         </div>
         ${noteHtml}
         ${imageHtml}

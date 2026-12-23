@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS attendance_sessions (
   attended_at DATETIME NOT NULL,
   session_date DATE NOT NULL,
   schedule_slot VARCHAR(30) NOT NULL DEFAULT '',
+  session_type ENUM('regular', 'extra', 'makeup') NOT NULL DEFAULT 'regular',
   image_url VARCHAR(500) DEFAULT NULL,
   image_public_id VARCHAR(255) DEFAULT NULL,
   note VARCHAR(500) NOT NULL DEFAULT '',

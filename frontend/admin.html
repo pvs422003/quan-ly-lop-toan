@@ -252,14 +252,29 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label" for="attScheduleSlotInput">Khung giờ ca học (tùy chọn)</label>
-            <input type="text" id="attScheduleSlotInput" class="form-control" placeholder="Ví dụ: 17:30 - 19:00">
+            <label class="form-label" for="attSessionTypeSelect">Loại buổi học</label>
+            <select id="attSessionTypeSelect" class="form-control">
+              <option value="regular">Buổi học theo lịch cố định</option>
+              <option value="extra">Tăng cường</option>
+              <option value="makeup">Dạy bù</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="attScheduleSlotSelect">Khung giờ học (tự động lấy từ lịch của học sinh)</label>
+            <select id="attScheduleSlotSelect" class="form-control"></select>
+            <span id="attAutoTimeSummary" class="form-hint"></span>
+          </div>
+
+          <div id="attCustomSlotGroup" class="form-group hidden">
+            <label class="form-label" for="attScheduleSlotInput">Nhập khung giờ khác (khi tăng cường / dạy bù giờ riêng)</label>
+            <input type="text" id="attScheduleSlotInput" class="form-control" placeholder="Ví dụ: 18:00 - 19:30">
           </div>
 
           <div class="form-group">
             <label class="checkbox-row" for="attCustomTimeCheckbox">
               <input type="checkbox" id="attCustomTimeCheckbox">
-              <span>Tự chọn ngày giờ (dùng khi điểm danh bù hoặc chỉnh sửa giờ học)</span>
+              <span>Chỉnh sang ngày hoặc giờ khác (khi điểm danh bù / tăng cường ngày khác)</span>
             </label>
           </div>
 

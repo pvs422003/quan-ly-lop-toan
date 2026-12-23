@@ -201,10 +201,17 @@
   // =========================================================================
   // 1. LICH DAY TRUC QUAN & DIEM DANH ANH MINH CHUNG
   // =========================================================================
+  function getSessionTypeBadgeHtml(sessionType) {
+    if (sessionType === 'extra') return '<span class="badge badge-grade">Tăng cường</span>';
+    if (sessionType === 'makeup') return '<span class="badge badge-warning">Dạy bù</span>';
+    return '';
+  }
+
   function renderSlotButtonHtml(item, idx) {
     const isAttended = item.status === 'attended';
     const statusText = isAttended ? 'Đã điểm danh' : 'Chưa điểm danh';
     const badgeClass = isAttended ? 'badge-success' : 'badge-warning';
+    const typeBadge = getSessionTypeBadgeHtml(item.session_type);
 
     return `
       <button
@@ -216,7 +223,10 @@
           <span>${escapeHtml(item.student_name)} (Lớp ${item.grade})</span>
         </span>
         <span class="slot-sub-line">Khung giờ: ${escapeHtml(item.slot_label)}</span>
-        <span class="badge ${badgeClass}">${statusText}</span>
+        <span class="btn-group">
+          <span class="badge ${badgeClass}">${statusText}</span>
+          ${typeBadge}
+        </span>
       </button>
     `;
   }
@@ -352,7 +362,74 @@
     }
   }
 
-  function openNewAttendanceModal({ studentId = '', slotLabel = '', presetDate = '' } = {}) {
+  function updateAttendanceAutoTimeSummary() {
+    const slotSelect = document.getElementById('attScheduleSlotSelect');
+    const customSlotGroup = document.getElementById('attCustomSlotGroup');
+    const customSlotInput = document.getElementById('attScheduleSlotInput');
+    const summaryEl = document.getElementById('attAutoTimeSummary');
+    const dtInput = document.getElementById('attDatetimeInput');
+    const customCheck = document.getElementById('attCustomTimeCheckbox');
+    const isEdit = Boolean(document.getElementById('attSessionIdInput').value.trim());
+
+    if (!slotSelect) return;
+
+    const isCustomSlot = slotSelect.value === '__custom__';
+    customSlotGroup.classList.toggle('hidden', !isCustomSlot);
+
+    const activeSlot = isCustomSlot ? customSlotInput.value.trim() : slotSelect.value;
+    const baseDate = (dtInput.value || getVietnamNowParts().datetimeLocal).slice(0, 10);
+    const startMatch = activeSlot.match(/^(\d{2}:\d{2})/);
+
+    // Neu dang tao moi va chua tu chinh gio thu cong thi tu dong gan gio bat dau theo lich HS
+    if (!isEdit && !customCheck.checked && startMatch) {
+      dtInput.value = `${baseDate}T${startMatch[1]}`;
+    }
+
+    if (activeSlot) {
+      summaryEl.textContent = `Tự động ghi nhận theo lịch: ${activeSlot} ngày ${formatVietnamDateDisplay(baseDate)} (UTC+7).`;
+    } else {
+      summaryEl.textContent = 'Học sinh chưa có lịch cố định, vui lòng nhập khung giờ hoặc chọn ngày giờ bên dưới.';
+    }
+  }
+
+  function syncAttendanceScheduleOptions(studentId, preferredSlot = '', targetDateStr = '') {
+    const slotSelect = document.getElementById('attScheduleSlotSelect');
+    const customSlotInput = document.getElementById('attScheduleSlotInput');
+    if (!slotSelect) return;
+
+    const student = state.allStudents.find((s) => String(s.id) === String(studentId));
+    const schedules = student && Array.isArray(student.schedules) ? student.schedules : [];
+    const dateStr = targetDateStr || getVietnamNowParts().date;
+    const targetDow = getIsoDow(parseYmd(dateStr));
+
+    const optionsHtml = schedules.map((sch) => {
+      const slotVal = `${sch.start_time} - ${sch.end_time}`;
+      return `<option value="${escapeHtml(slotVal)}" data-dow="${sch.day_of_week}">${escapeHtml(
+        DAY_NAMES[sch.day_of_week] || ''
+      )}: ${escapeHtml(slotVal)}</option>`;
+    });
+    optionsHtml.push('<option value="__custom__">Khung giờ khác (tự nhập)</option>');
+    slotSelect.innerHTML = optionsHtml.join('');
+
+    let chosenValue = '__custom__';
+    if (preferredSlot) {
+      const matchPref = schedules.find((s) => `${s.start_time} - ${s.end_time}` === preferredSlot);
+      if (matchPref) {
+        chosenValue = preferredSlot;
+      } else {
+        chosenValue = '__custom__';
+        customSlotInput.value = preferredSlot;
+      }
+    } else if (schedules.length > 0) {
+      const matchDay = schedules.find((s) => Number(s.day_of_week) === targetDow) || schedules[0];
+      chosenValue = `${matchDay.start_time} - ${matchDay.end_time}`;
+    }
+
+    slotSelect.value = chosenValue;
+    updateAttendanceAutoTimeSummary();
+  }
+
+  function openNewAttendanceModal({ studentId = '', slotLabel = '', presetDate = '', sessionType = 'regular' } = {}) {
     if (state.allStudents.length === 0) {
       showToast('Vui lòng thêm ít nhất một học sinh trước khi điểm danh.', 'error');
       return;
@@ -363,18 +440,21 @@
     document.getElementById('attSessionIdInput').value = '';
     document.getElementById('attRequestIdInput').value = generateRequestId();
 
-    populateAttendanceStudentSelect(studentId || state.allStudents[0].id);
+    const chosenStudentId = studentId || state.allStudents[0].id;
+    populateAttendanceStudentSelect(chosenStudentId);
     document.getElementById('attStudentSelect').disabled = false;
-    document.getElementById('attScheduleSlotInput').value = slotLabel || '';
+    document.getElementById('attSessionTypeSelect').value = sessionType || 'regular';
+    document.getElementById('attScheduleSlotInput').value = '';
     document.getElementById('attNoteInput').value = '';
 
     const todayStr = getVietnamNowParts().date;
+    const effectiveDate = presetDate || todayStr;
     const customCheck = document.getElementById('attCustomTimeCheckbox');
     const dtGroup = document.getElementById('attDatetimeGroup');
     const dtInput = document.getElementById('attDatetimeInput');
 
     if (presetDate && presetDate !== todayStr) {
-      const startTime = slotLabel && /^\d{2}:\d{2}/.test(slotLabel) ? slotLabel.slice(0, 5) : '18:00';
+      const startTime = slotLabel && /^\d{2}:\d{2}/.test(slotLabel) ? slotLabel.slice(0, 5) : '09:30';
       customCheck.checked = true;
       dtGroup.classList.remove('hidden');
       dtInput.value = `${presetDate}T${startTime}`;
@@ -383,6 +463,8 @@
       dtGroup.classList.add('hidden');
       dtInput.value = getVietnamNowParts().datetimeLocal;
     }
+
+    syncAttendanceScheduleOptions(chosenStudentId, slotLabel || '', effectiveDate);
 
     document.getElementById('deleteAttendanceSessionBtn').classList.add('hidden');
     document.getElementById('saveAttendanceBtn').textContent = 'Lưu điểm danh';
@@ -399,7 +481,8 @@
 
     populateAttendanceStudentSelect(studentId);
     document.getElementById('attStudentSelect').disabled = true;
-    document.getElementById('attScheduleSlotInput').value = sessionObj.schedule_slot || '';
+    document.getElementById('attSessionTypeSelect').value = sessionObj.session_type || 'regular';
+    document.getElementById('attScheduleSlotInput').value = '';
     document.getElementById('attNoteInput').value = sessionObj.note || '';
 
     const customCheck = document.getElementById('attCustomTimeCheckbox');
@@ -409,6 +492,12 @@
     customCheck.checked = true;
     dtGroup.classList.remove('hidden');
     dtInput.value = toDatetimeLocalValue(sessionObj.attended_at);
+
+    syncAttendanceScheduleOptions(
+      studentId,
+      sessionObj.schedule_slot || '',
+      String(sessionObj.session_date || sessionObj.attended_at || '').slice(0, 10)
+    );
 
     if (sessionObj.image_url) {
       state.attPreviewUrl = sessionObj.image_url;
@@ -449,10 +538,14 @@
     const sessionId = document.getElementById('attSessionIdInput').value.trim();
     const isEdit = Boolean(sessionId);
     const studentId = document.getElementById('attStudentSelect').value;
-    const scheduleSlot = document.getElementById('attScheduleSlotInput').value.trim();
+    const sessionType = document.getElementById('attSessionTypeSelect').value || 'regular';
+    const slotSelectVal = document.getElementById('attScheduleSlotSelect').value;
+    const scheduleSlot =
+      slotSelectVal === '__custom__'
+        ? document.getElementById('attScheduleSlotInput').value.trim()
+        : slotSelectVal;
     const note = document.getElementById('attNoteInput').value.trim();
-    const useCustomTime = document.getElementById('attCustomTimeCheckbox').checked;
-    const customDt = document.getElementById('attDatetimeInput').value.trim();
+    const dtVal = document.getElementById('attDatetimeInput').value.trim();
     const saveBtn = document.getElementById('saveAttendanceBtn');
 
     if (!studentId) {
@@ -467,11 +560,12 @@
 
     const formData = new FormData();
     formData.append('student_id', studentId);
+    formData.append('session_type', sessionType);
     formData.append('schedule_slot', scheduleSlot);
     formData.append('note', note);
 
-    if (useCustomTime && customDt) {
-      formData.append('attended_at', customDt);
+    if (dtVal) {
+      formData.append('attended_at', dtVal);
     }
 
     if (!isEdit) {
@@ -601,12 +695,13 @@
       : '<p class="card-meta">Chưa đính kèm ảnh minh chứng.</p>';
 
     const encodedSess = encodeURIComponent(JSON.stringify(sess));
+    const typeBadge = getSessionTypeBadgeHtml(sess.session_type);
 
     return `
       <div class="card">
         <div class="card-header-row">
           <div>
-            <strong>${escapeHtml(timeLabel)} (UTC+7)</strong>
+            <strong>${escapeHtml(timeLabel)} (UTC+7)</strong> ${typeBadge}
             ${sess.schedule_slot ? `<div class="card-meta">Khung giờ: ${escapeHtml(sess.schedule_slot)}</div>` : ''}
             ${sess.note ? `<div class="card-meta">Ghi chú: ${escapeHtml(sess.note)}</div>` : ''}
           </div>
@@ -1338,6 +1433,20 @@
     document.getElementById('cancelAttendanceModalBtn').addEventListener('click', closeAttendanceModal);
     document.getElementById('attCustomTimeCheckbox').addEventListener('change', (e) => {
       document.getElementById('attDatetimeGroup').classList.toggle('hidden', !e.target.checked);
+      updateAttendanceAutoTimeSummary();
+    });
+    document.getElementById('attStudentSelect').addEventListener('change', (e) => {
+      const dtVal = document.getElementById('attDatetimeInput').value || getVietnamNowParts().datetimeLocal;
+      syncAttendanceScheduleOptions(e.target.value, '', dtVal.slice(0, 10));
+    });
+    document.getElementById('attScheduleSlotSelect').addEventListener('change', () => {
+      updateAttendanceAutoTimeSummary();
+    });
+    document.getElementById('attScheduleSlotInput').addEventListener('input', () => {
+      updateAttendanceAutoTimeSummary();
+    });
+    document.getElementById('attDatetimeInput').addEventListener('change', () => {
+      updateAttendanceAutoTimeSummary();
     });
 
     const attCam = document.getElementById('attCameraInput');

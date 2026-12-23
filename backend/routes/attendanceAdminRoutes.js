@@ -8,6 +8,8 @@ const { getVietnamNow, normalizeVietnamDateTime, isValidDateOnly } = require('..
 const router = express.Router();
 router.use(authenticate, requireAdmin);
 
+const VALID_SESSION_TYPES = new Set(['regular', 'extra', 'makeup']);
+
 function getIsoDayOfWeek(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
@@ -32,6 +34,12 @@ function enumerateDates(startDate, endDate) {
     safety += 1;
   }
   return result;
+}
+
+function getSessionTypeLabel(type) {
+  if (type === 'extra') return 'Tăng cường';
+  if (type === 'makeup') return 'Dạy bù';
+  return 'Theo lịch';
 }
 
 // 3.2. Khong gian lich day truc quan (theo Tuan / Thang)
@@ -68,6 +76,7 @@ router.get('/calendar', async (req, res) => {
          a.attended_at,
          a.session_date,
          a.schedule_slot,
+         a.session_type,
          a.image_url,
          a.note,
          s.full_name,
@@ -88,13 +97,17 @@ router.get('/calendar', async (req, res) => {
 
       for (const sch of daySchedules) {
         const slotLabel = `${sch.start_time} - ${sch.end_time}`;
-        const dayStudentSessions = sessions.filter(
-          (sess) => sess.student_id === sch.student_id && sess.session_date === dateStr && !usedSessionIds.has(sess.id)
+        const dayStudentRegularSessions = sessions.filter(
+          (sess) =>
+            sess.student_id === sch.student_id &&
+            sess.session_date === dateStr &&
+            (sess.session_type || 'regular') === 'regular' &&
+            !usedSessionIds.has(sess.id)
         );
 
-        let matchedSession = dayStudentSessions.find((sess) => sess.schedule_slot === slotLabel);
-        if (!matchedSession && dayStudentSessions.length > 0) {
-          matchedSession = dayStudentSessions[0];
+        let matchedSession = dayStudentRegularSessions.find((sess) => sess.schedule_slot === slotLabel);
+        if (!matchedSession && dayStudentRegularSessions.length > 0) {
+          matchedSession = dayStudentRegularSessions[0];
         }
 
         if (matchedSession) {
@@ -110,19 +123,22 @@ router.get('/calendar', async (req, res) => {
           start_time: sch.start_time,
           end_time: sch.end_time,
           slot_label: slotLabel,
+          session_type: matchedSession ? matchedSession.session_type || 'regular' : 'regular',
           is_extra: false,
           status: matchedSession ? 'attended' : 'unattended',
           attendance: matchedSession || null
         });
       }
 
-      // Cac buoi hoc bu / ngoai lich co dinh trong ngay
+      // Cac buoi Tang cuong / Day bu / ngoai lich co dinh trong ngay
       const extraSessions = sessions.filter(
         (sess) => sess.session_date === dateStr && !usedSessionIds.has(sess.id)
       );
       for (const extra of extraSessions) {
         usedSessionIds.add(extra.id);
         const timePart = extra.attended_at ? extra.attended_at.slice(11, 16) : '00:00';
+        const sType = extra.session_type || 'regular';
+        const fallbackLabel = `${getSessionTypeLabel(sType)} (${timePart})`;
         items.push({
           date: dateStr,
           day_of_week: dow,
@@ -131,7 +147,8 @@ router.get('/calendar', async (req, res) => {
           grade: extra.grade,
           start_time: timePart,
           end_time: '',
-          slot_label: extra.schedule_slot || `Buổi bù (${timePart})`,
+          slot_label: extra.schedule_slot || fallbackLabel,
+          session_type: sType,
           is_extra: true,
           status: 'attended',
           attendance: extra
@@ -146,12 +163,15 @@ router.get('/calendar', async (req, res) => {
   }
 });
 
-// 3.3. Diem danh buoi hoc bang anh minh chung (ghi nhan gio Viet Nam UTC+7)
+// 3.3. Diem danh buoi hoc bang anh minh chung (tu dong lay khung gio tu lich hoc HS, ho tro Tang cuong / Day bu)
 router.post('/attendance', uploadSingleImage, async (req, res) => {
   try {
     const studentId = Number(req.body.student_id);
     const note = String(req.body.note || '').trim().slice(0, 500);
-    const scheduleSlot = String(req.body.schedule_slot || '').trim().slice(0, 30);
+    let scheduleSlot = String(req.body.schedule_slot || '').trim().slice(0, 30);
+    const rawSessionType = String(req.body.session_type || 'regular').trim();
+    const sessionType = VALID_SESSION_TYPES.has(rawSessionType) ? rawSessionType : 'regular';
+    const allowNoImage = String(req.body.allow_no_image || '') === 'true';
     const clientRequestId = req.body.client_request_id
       ? String(req.body.client_request_id).trim().slice(0, 64)
       : null;
@@ -159,7 +179,7 @@ router.post('/attendance', uploadSingleImage, async (req, res) => {
     if (!studentId) {
       return res.status(400).json({ message: 'Vui lòng chọn học sinh cần điểm danh.' });
     }
-    if (!req.file) {
+    if (!req.file && !allowNoImage) {
       return res.status(400).json({ message: 'Vui lòng chụp hoặc chọn ảnh minh chứng buổi học.' });
     }
 
@@ -181,7 +201,9 @@ router.post('/attendance', uploadSingleImage, async (req, res) => {
 
     const now = getVietnamNow();
     let attendedAt = now;
-    if (req.body.attended_at && String(req.body.attended_at).trim() !== '') {
+    const hasCustomAttendedAt = Boolean(req.body.attended_at && String(req.body.attended_at).trim() !== '');
+
+    if (hasCustomAttendedAt) {
       const normalized = normalizeVietnamDateTime(String(req.body.attended_at));
       if (!normalized) {
         return res.status(400).json({ message: 'Thời gian điểm danh không đúng định dạng (UTC+7).' });
@@ -189,38 +211,66 @@ router.post('/attendance', uploadSingleImage, async (req, res) => {
       attendedAt = normalized;
     }
 
-    // Chong bam dup lien tiep trong 15 giay cung 1 hoc sinh
-    const [recentSessions] = await pool.query(
-      `SELECT id FROM attendance_sessions
-       WHERE student_id = ? AND ABS(TIMESTAMPDIFF(SECOND, created_at, ?)) < 15
-       LIMIT 1`,
-      [studentId, now]
+    const sessionDate = attendedAt.slice(0, 10);
+
+    // Tu dong lay khung gio va gio bat dau tu lich hoc cua hoc sinh neu chua truyen thu cong
+    const [studentSchedules] = await pool.query(
+      'SELECT day_of_week, start_time, end_time FROM student_schedules WHERE student_id = ? ORDER BY day_of_week ASC, start_time ASC',
+      [studentId]
     );
-    if (recentSessions.length > 0) {
-      return res.status(409).json({
-        message: 'Học sinh này vừa được điểm danh cách đây vài giây. Vui lòng kiểm tra lại để tránh ghi trùng buổi.'
-      });
+
+    if (studentSchedules.length > 0) {
+      const targetDow = getIsoDayOfWeek(sessionDate);
+      const matchedSch =
+        studentSchedules.find((s) => s.day_of_week === targetDow) || studentSchedules[0];
+
+      if (!scheduleSlot) {
+        scheduleSlot = `${matchedSch.start_time} - ${matchedSch.end_time}`;
+      }
+
+      if (!hasCustomAttendedAt && sessionType === 'regular') {
+        const slotStartMatch = scheduleSlot.match(/^(\d{2}:\d{2})/);
+        const startHm = slotStartMatch ? slotStartMatch[1] : matchedSch.start_time;
+        attendedAt = `${sessionDate} ${startHm}:00`;
+      }
     }
 
-    const uploaded = await uploadBufferToCloudinary(req.file.buffer, {
-      subFolder: 'diem_danh',
-      resourceType: 'image'
-    });
+    // Chong bam dup lien tiep trong 10 giay cung 1 hoc sinh (tru truong hop co client_request_id rieng biet)
+    if (!clientRequestId) {
+      const [recentSessions] = await pool.query(
+        `SELECT id FROM attendance_sessions
+         WHERE student_id = ? AND ABS(TIMESTAMPDIFF(SECOND, created_at, ?)) < 10
+         LIMIT 1`,
+        [studentId, now]
+      );
+      if (recentSessions.length > 0) {
+        return res.status(409).json({
+          message: 'Học sinh này vừa được điểm danh cách đây vài giây. Vui lòng kiểm tra lại để tránh ghi trùng buổi.'
+        });
+      }
+    }
 
-    const sessionDate = attendedAt.slice(0, 10);
+    let uploaded = null;
+    if (req.file) {
+      uploaded = await uploadBufferToCloudinary(req.file.buffer, {
+        subFolder: 'diem_danh',
+        resourceType: 'image'
+      });
+    }
 
     try {
       const [insertRes] = await pool.query(
         `INSERT INTO attendance_sessions
-          (student_id, tuition_cycle_id, attended_at, session_date, schedule_slot, image_url, image_public_id, note, client_request_id, created_at, updated_at)
-         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          (student_id, tuition_cycle_id, attended_at, session_date, schedule_slot, session_type, image_url, image_public_id, note, client_request_id, created_at, updated_at)
+         VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           studentId,
           attendedAt,
           sessionDate,
           scheduleSlot,
-          uploaded.secureUrl,
-          uploaded.publicId,
+          sessionType,
+          uploaded ? uploaded.secureUrl : null,
+          uploaded ? uploaded.publicId : null,
           note,
           clientRequestId,
           now,
@@ -229,13 +279,17 @@ router.post('/attendance', uploadSingleImage, async (req, res) => {
       );
 
       return res.status(201).json({
-        message: `Đã điểm danh thành công cho ${students[0].full_name} lúc ${attendedAt} (UTC+7).`,
+        message: `Đã điểm danh (${getSessionTypeLabel(sessionType)}) cho ${students[0].full_name} lúc ${attendedAt} (UTC+7).`,
         attendanceId: insertRes.insertId,
         attended_at: attendedAt,
-        image_url: uploaded.secureUrl
+        schedule_slot: scheduleSlot,
+        session_type: sessionType,
+        image_url: uploaded ? uploaded.secureUrl : null
       });
     } catch (dbErr) {
-      await deleteFromCloudinary(uploaded.publicId, 'image');
+      if (uploaded) {
+        await deleteFromCloudinary(uploaded.publicId, 'image');
+      }
       if (dbErr && dbErr.code === 'ER_DUP_ENTRY') {
         return res.status(409).json({ message: 'Yêu cầu điểm danh đã được xử lý trước đó.' });
       }
@@ -247,7 +301,7 @@ router.post('/attendance', uploadSingleImage, async (req, res) => {
   }
 });
 
-// Sua thoi gian diem danh bu, sua ghi chu, thay anh hoac xoa anh minh chung
+// Sua thoi gian, loai buoi (Theo lich / Tang cuong / Day bu), ghi chu, thay anh hoac xoa anh minh chung
 router.put('/attendance/:id', uploadSingleImage, async (req, res) => {
   try {
     const sessionId = Number(req.params.id);
@@ -271,6 +325,10 @@ router.put('/attendance/:id', uploadSingleImage, async (req, res) => {
       req.body.schedule_slot !== undefined
         ? String(req.body.schedule_slot).trim().slice(0, 30)
         : existing.schedule_slot;
+    const sessionType =
+      req.body.session_type && VALID_SESSION_TYPES.has(String(req.body.session_type).trim())
+        ? String(req.body.session_type).trim()
+        : existing.session_type || 'regular';
     const removeImage = String(req.body.remove_image || '') === 'true';
 
     let imageUrl = existing.image_url;
@@ -299,14 +357,15 @@ router.put('/attendance/:id', uploadSingleImage, async (req, res) => {
 
     await pool.query(
       `UPDATE attendance_sessions
-       SET attended_at = ?, session_date = ?, schedule_slot = ?, image_url = ?, image_public_id = ?, note = ?, updated_at = ?
+       SET attended_at = ?, session_date = ?, schedule_slot = ?, session_type = ?, image_url = ?, image_public_id = ?, note = ?, updated_at = ?
        WHERE id = ?`,
-      [attendedAt, sessionDate, scheduleSlot, imageUrl, imagePublicId, note, now, sessionId]
+      [attendedAt, sessionDate, scheduleSlot, sessionType, imageUrl, imagePublicId, note, now, sessionId]
     );
 
     return res.json({
       message: 'Cập nhật buổi điểm danh thành công.',
       attended_at: attendedAt,
+      session_type: sessionType,
       image_url: imageUrl
     });
   } catch (error) {
@@ -405,7 +464,7 @@ router.get('/tuition-stats/:studentId', async (req, res) => {
     }
 
     const [currentSessions] = await pool.query(
-      `SELECT id, attended_at, session_date, schedule_slot, image_url, note
+      `SELECT id, attended_at, session_date, schedule_slot, session_type, image_url, note
        FROM attendance_sessions
        WHERE student_id = ? AND tuition_cycle_id IS NULL
        ORDER BY attended_at DESC, id DESC`,
@@ -424,7 +483,7 @@ router.get('/tuition-stats/:studentId', async (req, res) => {
     if (cycles.length > 0) {
       const cycleIds = cycles.map((c) => c.id);
       const [sessRows] = await pool.query(
-        `SELECT id, tuition_cycle_id, attended_at, session_date, schedule_slot, image_url, note
+        `SELECT id, tuition_cycle_id, attended_at, session_date, schedule_slot, session_type, image_url, note
          FROM attendance_sessions
          WHERE student_id = ? AND tuition_cycle_id IN (?)
          ORDER BY attended_at DESC, id DESC`,

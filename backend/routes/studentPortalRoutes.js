@@ -42,7 +42,7 @@ router.get('/overview', async (req, res) => {
     );
 
     const [currentSessions] = await pool.query(
-      `SELECT id, attended_at, session_date, schedule_slot, image_url, note
+      `SELECT id, attended_at, session_date, schedule_slot, session_type, image_url, note
        FROM attendance_sessions
        WHERE student_id = ? AND tuition_cycle_id IS NULL
        ORDER BY attended_at DESC, id DESC`,
@@ -61,7 +61,7 @@ router.get('/overview', async (req, res) => {
     if (cycles.length > 0) {
       const cycleIds = cycles.map((c) => c.id);
       const [sessRows] = await pool.query(
-        `SELECT id, tuition_cycle_id, attended_at, session_date, schedule_slot, image_url, note
+        `SELECT id, tuition_cycle_id, attended_at, session_date, schedule_slot, session_type, image_url, note
          FROM attendance_sessions
          WHERE student_id = ? AND tuition_cycle_id IN (?)
          ORDER BY attended_at DESC, id DESC`,
