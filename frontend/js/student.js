@@ -2,7 +2,14 @@
   const {
     DAY_NAMES,
     getAuthToken,
+    getStoredUser,
+    saveAuthSession,
     clearAuthSession,
+    invalidateSwrCache,
+    swrFetch,
+    renderSkeletonBarsHtml,
+    renderSkeletonCardsHtml,
+    startAutoSync,
     escapeHtml,
     showToast,
     apiRequest,
@@ -20,12 +27,21 @@
 
   const state = {
     user: null,
+    activeMainTab: 'progress',
     overview: null,
+    expandedCycleIds: new Set(),
+    cycleSessionsMap: new Map(),
+    hwSubTab: 'pending', // 'pending' = BT chua lam | 'done' = Da lam
     homeworks: [],
-    selectedMaterialGrade: null,
-    allowCrossGradeMaterials: false,
+    expandedHwIds: new Set(),
+    hwDetailsMap: new Map(),
+    materials: [],
+    expandedMaterialIds: new Set(),
+    materialDetailsMap: new Map(),
+    materialSearchTimer: null,
     activeHwTarget: null,
-    stagedFiles: [] // [{ file, previewUrl }]
+    stagedFiles: [],
+    autoSync: null
   };
 
   function setupTabs() {
@@ -35,19 +51,25 @@
     tabBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         const target = btn.dataset.tab;
+        state.activeMainTab = target;
         tabBtns.forEach((b) => b.classList.toggle('active', b === btn));
         panels.forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${target}`));
         window.scrollTo(0, 0);
 
-        if (target === 'homework') {
-          loadStudentHomeworks();
+        if (target === 'progress' || target === 'scores') {
+          loadOverview({ background: Boolean(state.overview) });
+        } else if (target === 'homework') {
+          loadStudentHomeworks({ background: state.homeworks.length > 0 });
         } else if (target === 'materials') {
-          loadStudentMaterials();
+          loadStudentMaterials({ background: state.materials.length > 0 });
         }
       });
     });
   }
 
+  // =========================================================================
+  // 1. MUC BUOI HOC (LICH HOC TREN CUNG + X/12 BUOI) VA MUC DIEM RIENG BIET
+  // =========================================================================
   function renderSessionItemHtml(sess) {
     const timeStr = formatVietnamDateTimeDisplay(sess.attended_at);
     const slotText = sess.schedule_slot ? ` (${escapeHtml(sess.schedule_slot)})` : '';
@@ -64,7 +86,7 @@
       ? `<div class="thumb-grid">
            <div class="thumb-box">
              <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(sess.image_url)}" data-caption="Ảnh điểm danh lúc ${escapeHtml(timeStr)}">
-               <img class="thumb-img" src="${escapeHtml(sess.image_url)}" alt="Ảnh minh chứng điểm danh">
+               <img class="thumb-img" src="${escapeHtml(sess.image_url)}" alt="Ảnh minh chứng điểm danh" loading="lazy" decoding="async">
              </button>
            </div>
          </div>`
@@ -85,6 +107,14 @@
     `;
   }
 
+  function renderOverviewSkeleton() {
+    document.getElementById('studentSchedulesContainer').innerHTML = renderSkeletonCardsHtml(1);
+    document.getElementById('studentCycleSummaryCard').innerHTML = renderSkeletonCardsHtml(1);
+    document.getElementById('studentCurrentSessionsList').innerHTML = renderSkeletonCardsHtml(2);
+    document.getElementById('studentHistoryCyclesList').innerHTML = renderSkeletonBarsHtml(2);
+    document.getElementById('studentMockScoresContainer').innerHTML = renderSkeletonCardsHtml(2);
+  }
+
   function renderOverview() {
     const data = state.overview;
     if (!data) return;
@@ -99,6 +129,29 @@
       headerInfo.textContent = `${st.full_name} - Lớp ${st.grade}${st.school ? ' (' + st.school + ')' : ''}`;
     }
 
+    const matGradeNote = document.getElementById('studentMaterialGradeNote');
+    if (matGradeNote) {
+      matGradeNote.textContent = `Danh sách tài liệu học tập dành riêng cho Lớp ${st.grade}`;
+    }
+
+    // 1. Lich hoc co dinh hang tuan (nam ngay vi tri tren cung cua muc Buoi hoc)
+    const schEl = document.getElementById('studentSchedulesContainer');
+    if (!data.schedules || data.schedules.length === 0) {
+      schEl.innerHTML = '<div class="empty-state">Giáo viên chưa cập nhật lịch học cố định hàng tuần.</div>';
+    } else {
+      schEl.innerHTML = `
+        <ul class="info-list">
+          ${data.schedules
+            .map(
+              (s) =>
+                `<li><strong>${escapeHtml(DAY_NAMES[s.day_of_week] || '')}:</strong> ${escapeHtml(s.start_time)} - ${escapeHtml(s.end_time)}</li>`
+            )
+            .join('')}
+        </ul>
+      `;
+    }
+
+    // 2. Thong ke chu ky X/12 buoi
     const summaryCard = document.getElementById('studentCycleSummaryCard');
     summaryCard.className = isDue ? 'card card-due' : 'card card-hero';
     summaryCard.innerHTML = `
@@ -121,6 +174,7 @@
       </p>
     `;
 
+    // 3. Cac buoi da hoc trong chu ky hien tai
     const curListEl = document.getElementById('studentCurrentSessionsList');
     if (!data.current_sessions || data.current_sessions.length === 0) {
       curListEl.innerHTML = '<div class="empty-state">Chưa có buổi học nào trong chu kỳ hiện tại.</div>';
@@ -128,16 +182,22 @@
       curListEl.innerHTML = data.current_sessions.map(renderSessionItemHtml).join('');
     }
 
+    // 4. Lich su cac chu ky 12 buoi truoc do (giu nguyen trang thai dang mo khi dong bo nen)
     const histEl = document.getElementById('studentHistoryCyclesList');
     if (!data.history_cycles || data.history_cycles.length === 0) {
       histEl.innerHTML = '<div class="empty-state">Chưa có lịch sử chu kỳ cũ.</div>';
     } else {
       histEl.innerHTML = data.history_cycles
         .map((cyc) => {
-          const sessionsHtml =
-            cyc.sessions && cyc.sessions.length > 0
-              ? cyc.sessions.map(renderSessionItemHtml).join('')
-              : '<p class="card-meta">Không có dữ liệu buổi học.</p>';
+          const isOpen = state.expandedCycleIds.has(Number(cyc.id));
+          const cachedSessions = state.cycleSessionsMap.get(Number(cyc.id));
+          const sessionsHtml = isOpen
+            ? cachedSessions
+              ? cachedSessions.length > 0
+                ? cachedSessions.map(renderSessionItemHtml).join('')
+                : '<p class="card-meta">Không có dữ liệu buổi học.</p>'
+              : renderSkeletonCardsHtml(1)
+            : '';
 
           return `
             <div class="card">
@@ -150,11 +210,11 @@
                 <span class="badge badge-neutral">Đã hoàn thành</span>
               </div>
               <button type="button" class="btn btn-secondary js-toggle-cycle-detail" data-cycle-id="${cyc.id}">
-                Xem / Ẩn chi tiết ${cyc.sessions_count} buổi học
+                ${isOpen ? 'Thu gọn chi tiết buổi học' : `Xem chi tiết ${cyc.sessions_count} buổi học`}
               </button>
-              <div id="student-cycle-detail-${cyc.id}" class="hidden">
+              <div id="student-cycle-detail-${cyc.id}" class="${isOpen ? '' : 'hidden'}">
                 <hr class="divider">
-                ${sessionsHtml}
+                <div id="student-cycle-body-${cyc.id}">${sessionsHtml}</div>
               </div>
             </div>
           `;
@@ -162,24 +222,7 @@
         .join('');
     }
 
-    // Render Lich hoc co dinh
-    const schEl = document.getElementById('studentSchedulesContainer');
-    if (!data.schedules || data.schedules.length === 0) {
-      schEl.innerHTML = '<div class="empty-state">Giáo viên chưa cập nhật lịch học cố định hàng tuần.</div>';
-    } else {
-      schEl.innerHTML = `
-        <ul class="info-list">
-          ${data.schedules
-            .map(
-              (s) =>
-                `<li><strong>${escapeHtml(DAY_NAMES[s.day_of_week] || '')}:</strong> ${escapeHtml(s.start_time)} - ${escapeHtml(s.end_time)}</li>`
-            )
-            .join('')}
-        </ul>
-      `;
-    }
-
-    // Render Diem kiem tra thu
+    // 5. Muc Diem rieng biet (chi hien thi diem kiem tra thu va ghi chu lien quan)
     const scoreEl = document.getElementById('studentMockScoresContainer');
     if (!data.mock_scores || data.mock_scores.length === 0) {
       scoreEl.innerHTML = '<div class="empty-state">Chưa có điểm kiểm tra thử nào được ghi nhận.</div>';
@@ -189,10 +232,16 @@
           (sc) => `
             <div class="card">
               <div class="card-header-row">
-                <strong>Điểm số: ${escapeHtml(sc.score)} / 10</strong>
-                <span class="badge badge-grade">${sc.exam_date ? 'Ngày: ' + escapeHtml(formatVietnamDateDisplay(sc.exam_date)) : 'Kiểm tra thử'}</span>
+                <strong>Điểm kiểm tra: ${escapeHtml(sc.score)} / 10</strong>
+                <span class="badge badge-grade">${
+                  sc.exam_date ? 'Ngày: ' + escapeHtml(formatVietnamDateDisplay(sc.exam_date)) : 'Kiểm tra thử'
+                }</span>
               </div>
-              ${sc.note ? `<p class="card-meta">Ghi chú: ${escapeHtml(sc.note)}</p>` : ''}
+              ${
+                sc.note
+                  ? `<p class="card-meta"><strong>Ghi chú:</strong> ${escapeHtml(sc.note)}</p>`
+                  : '<p class="card-meta">Không có ghi chú thêm.</p>'
+              }
             </div>
           `
         )
@@ -200,19 +249,69 @@
     }
   }
 
-  async function loadOverview() {
+  async function loadOverview({ background = false } = {}) {
     try {
-      const data = await apiRequest('/student/overview');
-      state.overview = data;
-      if (!state.selectedMaterialGrade && data.student) {
-        state.selectedMaterialGrade = data.student.grade;
-      }
-      renderOverview();
+      await swrFetch({
+        cacheKey: 'student_overview',
+        endpoint: '/student/overview',
+        background,
+        onFirstLoadSkeleton: renderOverviewSkeleton,
+        onData: (data) => {
+          state.overview = data;
+          renderOverview();
+        }
+      });
     } catch (err) {
-      showToast(err.message, 'error');
+      if (!background) showToast(err.message, 'error');
     }
   }
 
+  async function toggleArchiveCycleDetail(cycleId) {
+    const id = Number(cycleId);
+    const detailWrap = document.getElementById(`student-cycle-detail-${id}`);
+    const bodyEl = document.getElementById(`student-cycle-body-${id}`);
+    const btnEl = document.querySelector(`.js-toggle-cycle-detail[data-cycle-id="${id}"]`);
+    if (!detailWrap || !bodyEl) return;
+
+    if (state.expandedCycleIds.has(id)) {
+      state.expandedCycleIds.delete(id);
+      detailWrap.classList.add('hidden');
+      if (btnEl) {
+        const cyc = (state.overview && state.overview.history_cycles || []).find((c) => Number(c.id) === id);
+        btnEl.textContent = `Xem chi tiết ${cyc ? cyc.sessions_count : ''} buổi học`;
+      }
+      return;
+    }
+
+    state.expandedCycleIds.add(id);
+    detailWrap.classList.remove('hidden');
+    if (btnEl) btnEl.textContent = 'Thu gọn chi tiết buổi học';
+
+    try {
+      await swrFetch({
+        cacheKey: `student_cycle_${id}`,
+        endpoint: `/student/cycles/${id}/sessions`,
+        onFirstLoadSkeleton: () => {
+          bodyEl.innerHTML = renderSkeletonCardsHtml(1);
+        },
+        onData: (data) => {
+          const sessions = data.sessions || [];
+          state.cycleSessionsMap.set(id, sessions);
+          if (!state.expandedCycleIds.has(id)) return;
+          bodyEl.innerHTML =
+            sessions.length > 0
+              ? sessions.map(renderSessionItemHtml).join('')
+              : '<p class="card-meta">Không có dữ liệu buổi học.</p>';
+        }
+      });
+    } catch (err) {
+      bodyEl.innerHTML = `<p class="card-meta">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  // =========================================================================
+  // 2. GIAO DIEN BTVN: 2 TAB (BT CHUA LAM / DA LAM) + THANH NGANG XO XUONG
+  // =========================================================================
   function getHwStatusBadge(status) {
     if (status === 'reviewed') {
       return '<span class="badge badge-success">Đã kiểm tra</span>';
@@ -223,105 +322,323 @@
     return '<span class="badge badge-danger">Chưa nộp</span>';
   }
 
-  function renderStudentHomeworks() {
+  function parseDateMs(dtStr) {
+    if (!dtStr) return null;
+    const clean = String(dtStr).trim().replace(' ', 'T');
+    const ms = Date.parse(`${clean}+07:00`);
+    return Number.isNaN(ms) ? null : ms;
+  }
+
+  function getFilteredAndSortedHomeworks() {
+    const all = Array.isArray(state.homeworks) ? state.homeworks : [];
+
+    if (state.hwSubTab === 'pending') {
+      const pendingList = all.filter((h) => h.status === 'pending');
+      // Sap xep theo deadline tang dan (gan den nhat hoac da qua han len dau; khong co deadline xep cuoi)
+      return pendingList.sort((a, b) => {
+        const dueA = parseDateMs(a.due_at);
+        const dueB = parseDateMs(b.due_at);
+        if (dueA === null && dueB === null) return b.target_id - a.target_id;
+        if (dueA === null) return 1;
+        if (dueB === null) return -1;
+        if (dueA !== dueB) return dueA - dueB;
+        return b.target_id - a.target_id;
+      });
+    }
+
+    // Muc "Da lam": gom submitted va reviewed, sap xep thoi gian nop moi nhat len dau
+    const doneList = all.filter((h) => h.status === 'submitted' || h.status === 'reviewed');
+    return doneList.sort((a, b) => {
+      const subA = parseDateMs(a.submitted_at) || parseDateMs(a.reviewed_at) || 0;
+      const subB = parseDateMs(b.submitted_at) || parseDateMs(b.reviewed_at) || 0;
+      if (subB !== subA) return subB - subA;
+      return b.target_id - a.target_id;
+    });
+  }
+
+  function updateHwSubTabButtons() {
+    const all = Array.isArray(state.homeworks) ? state.homeworks : [];
+    const pendingCount = all.filter((h) => h.status === 'pending').length;
+    const doneCount = all.filter((h) => h.status === 'submitted' || h.status === 'reviewed').length;
+
+    const pendingBtn = document.getElementById('hwFilterPendingBtn');
+    const doneBtn = document.getElementById('hwFilterDoneBtn');
+
+    if (pendingBtn) {
+      pendingBtn.classList.toggle('active', state.hwSubTab === 'pending');
+      pendingBtn.textContent = `BT chưa làm (${pendingCount})`;
+    }
+    if (doneBtn) {
+      doneBtn.classList.toggle('active', state.hwSubTab === 'done');
+      doneBtn.textContent = `Đã làm (${doneCount})`;
+    }
+  }
+
+  function buildHomeworkDetailBodyHtml(hwDetail) {
+    const canEditSubmission = hwDetail.status !== 'reviewed';
+
+    const problemImgHtml = hwDetail.attachment_url
+      ? `<div class="form-group">
+           <span class="form-label">Ảnh đề bài đính kèm (bấm để phóng to):</span>
+           <div class="thumb-grid">
+             <div class="thumb-box">
+               <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(hwDetail.attachment_url)}" data-caption="Đề bài: ${escapeHtml(hwDetail.title)}">
+                 <img class="thumb-img" src="${escapeHtml(hwDetail.attachment_url)}" alt="Ảnh đề bài" loading="lazy" decoding="async">
+               </button>
+             </div>
+           </div>
+         </div>`
+      : '';
+
+    const submittedImgsHtml =
+      hwDetail.images && hwDetail.images.length > 0
+        ? `<div class="form-group">
+             <span class="form-label">Ảnh bài làm đã nộp (${hwDetail.images.length} ảnh):</span>
+             <div class="thumb-grid">
+               ${hwDetail.images
+                 .map(
+                   (img, idx) => `
+                     <div class="thumb-box">
+                       <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(img.image_url)}" data-caption="Bài làm ${escapeHtml(hwDetail.title)} - Ảnh ${idx + 1}">
+                         <img class="thumb-img" src="${escapeHtml(img.image_url)}" alt="Ảnh bài làm ${idx + 1}" loading="lazy" decoding="async">
+                       </button>
+                       ${
+                         canEditSubmission
+                           ? `<button type="button" class="thumb-delete-btn js-delete-submitted-img" data-target-id="${hwDetail.target_id}" data-image-id="${img.id}">Xóa ảnh</button>`
+                           : ''
+                       }
+                     </div>
+                   `
+                 )
+                 .join('')}
+             </div>
+           </div>`
+        : '';
+
+    const commentHtml = hwDetail.teacher_comment
+      ? `<div class="comment-box">
+           <strong>Nhận xét của giáo viên:</strong><br>
+           ${escapeHtml(hwDetail.teacher_comment).replace(/\n/g, '<br>')}
+           ${
+             hwDetail.reviewed_at
+               ? `<div class="form-hint">Chấm lúc: ${escapeHtml(formatVietnamDateTimeDisplay(hwDetail.reviewed_at))} (UTC+7)</div>`
+               : ''
+           }
+         </div>`
+      : '';
+
+    const actionBtnHtml = canEditSubmission
+      ? `<div class="btn-group">
+           <button type="button" class="btn btn-primary js-open-submit-hw" data-target-id="${hwDetail.target_id}">
+             ${hwDetail.images && hwDetail.images.length > 0 ? 'Bổ sung / Nộp lại ảnh bài làm' : 'Chụp / Nộp ảnh bài làm'}
+           </button>
+         </div>`
+      : '<p class="form-hint">Bài làm đã được giáo viên kiểm tra và khóa nộp lại.</p>';
+
+    return `
+      <div class="card-header-row">
+        <div>
+          <p class="card-meta"><strong>Hạn nộp:</strong> ${
+            hwDetail.due_at ? escapeHtml(formatVietnamDateTimeDisplay(hwDetail.due_at)) + ' (UTC+7)' : 'Không giới hạn'
+          }</p>
+          ${
+            hwDetail.submitted_at
+              ? `<p class="card-meta"><strong>Thời gian nộp:</strong> ${escapeHtml(formatVietnamDateTimeDisplay(hwDetail.submitted_at))} (UTC+7)</p>`
+              : ''
+          }
+        </div>
+        ${getHwStatusBadge(hwDetail.status)}
+      </div>
+      <div class="form-group">
+        <span class="form-label">Nội dung yêu cầu:</span>
+        <p class="card-meta">${escapeHtml(hwDetail.description || '').replace(/\n/g, '<br>')}</p>
+      </div>
+      ${problemImgHtml}
+      ${submittedImgsHtml}
+      ${commentHtml}
+      <hr class="divider">
+      ${actionBtnHtml}
+    `;
+  }
+
+  function makeHwVersionStamp(hw) {
+    return `${hw.status}|${hw.submitted_at || ''}|${hw.reviewed_at || ''}|${hw.updated_at || ''}|${hw.title || ''}|${hw.due_at || ''}`;
+  }
+
+  // Cap nhat danh sach thanh ngang BTVN muot ma, giu nguyen cac thanh dang mo xo xuong khi dong bo ngam
+  function reconcileHomeworkAccordionList() {
+    updateHwSubTabButtons();
     const container = document.getElementById('studentHomeworkList');
-    if (!state.homeworks || state.homeworks.length === 0) {
-      container.innerHTML = '<div class="empty-state">Hiện tại chưa có bài tập về nhà nào được giao.</div>';
+    const list = getFilteredAndSortedHomeworks();
+
+    if (list.length === 0) {
+      const emptyMsg =
+        state.hwSubTab === 'pending'
+          ? 'Bạn không còn bài tập nào chưa làm.'
+          : 'Chưa có bài tập nào trong mục đã làm.';
+      container.innerHTML = `<div class="empty-state">${emptyMsg}</div>`;
       return;
     }
 
-    container.innerHTML = state.homeworks
-      .map((hw) => {
-        const canEditSubmission = hw.status !== 'reviewed';
-        const problemImgHtml = hw.attachment_url
-          ? `<div class="form-group">
-               <span class="form-label">Ảnh đề bài đính kèm (bấm để phóng to):</span>
-               <div class="thumb-grid">
-                 <div class="thumb-box">
-                   <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(hw.attachment_url)}" data-caption="Đề bài: ${escapeHtml(hw.title)}">
-                     <img class="thumb-img" src="${escapeHtml(hw.attachment_url)}" alt="Ảnh đề bài">
-                   </button>
-                 </div>
-               </div>
-             </div>`
-          : '';
+    // Xoa empty-state hoac skeleton neu co
+    if (container.querySelector('.empty-state, .skeleton-stack')) {
+      container.innerHTML = '';
+    }
 
-        const submittedImgsHtml =
-          hw.images && hw.images.length > 0
-            ? `<div class="form-group">
-                 <span class="form-label">Ảnh bài làm bạn đã nộp (${hw.images.length} ảnh):</span>
-                 <div class="thumb-grid">
-                   ${hw.images
-                     .map(
-                       (img, idx) => `
-                         <div class="thumb-box">
-                           <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(img.image_url)}" data-caption="Bài làm ${escapeHtml(hw.title)} - Ảnh ${idx + 1}">
-                             <img class="thumb-img" src="${escapeHtml(img.image_url)}" alt="Ảnh bài làm ${idx + 1}">
-                           </button>
-                           ${
-                             canEditSubmission
-                               ? `<button type="button" class="thumb-delete-btn js-delete-submitted-img" data-target-id="${hw.target_id}" data-image-id="${img.id}">Xóa ảnh</button>`
-                               : ''
-                           }
-                         </div>
-                       `
-                     )
-                     .join('')}
-                 </div>
-               </div>`
-            : '';
+    const existingMap = new Map();
+    container.querySelectorAll('.accordion-item[data-hw-target-id]').forEach((el) => {
+      existingMap.set(Number(el.dataset.hwTargetId), el);
+    });
 
-        const commentHtml = hw.teacher_comment
-          ? `<div class="comment-box">
-               <strong>Nhận xét của giáo viên:</strong><br>
-               ${escapeHtml(hw.teacher_comment)}
-               ${hw.reviewed_at ? `<div class="form-hint">Chấm lúc: ${escapeHtml(formatVietnamDateTimeDisplay(hw.reviewed_at))} (UTC+7)</div>` : ''}
-             </div>`
-          : '';
+    const desiredIds = new Set(list.map((h) => Number(h.target_id)));
+    for (const [id, el] of existingMap.entries()) {
+      if (!desiredIds.has(id)) {
+        el.remove();
+        existingMap.delete(id);
+      }
+    }
 
-        const actionBtnHtml = canEditSubmission
-          ? `<div class="btn-group">
-               <button type="button" class="btn btn-primary js-open-submit-hw" data-target-id="${hw.target_id}">
-                 ${hw.images && hw.images.length > 0 ? 'Bổ sung / Nộp lại ảnh bài làm' : 'Chụp / Nộp ảnh bài làm'}
-               </button>
-             </div>`
-          : '<p class="form-hint">Bài làm đã được giáo viên chấm và khóa nộp lại.</p>';
+    list.forEach((hw, idx) => {
+      const id = Number(hw.target_id);
+      const isOpen = state.expandedHwIds.has(id);
+      const stamp = makeHwVersionStamp(hw);
+      let itemEl = existingMap.get(id);
 
-        return `
-          <article class="card">
-            <div class="card-header-row">
-              <h3 class="card-title">${escapeHtml(hw.title)}</h3>
-              ${getHwStatusBadge(hw.status)}
-            </div>
-            <p class="card-meta"><strong>Hạn nộp:</strong> ${escapeHtml(formatVietnamDateTimeDisplay(hw.due_at))} (UTC+7)</p>
-            ${
-              hw.submitted_at
-                ? `<p class="card-meta"><strong>Thời gian nộp gần nhất:</strong> ${escapeHtml(formatVietnamDateTimeDisplay(hw.submitted_at))} (UTC+7)</p>`
-                : ''
-            }
-            <p>${escapeHtml(hw.description).replace(/\n/g, '<br>')}</p>
-            ${problemImgHtml}
-            ${submittedImgsHtml}
-            ${commentHtml}
-            <hr class="divider">
-            ${actionBtnHtml}
-          </article>
+      if (!itemEl) {
+        itemEl = document.createElement('div');
+        itemEl.className = `accordion-item${isOpen ? ' is-open' : ''}`;
+        itemEl.dataset.hwTargetId = String(id);
+        itemEl.dataset.stamp = stamp;
+        itemEl.innerHTML = `
+          <button type="button" class="accordion-header js-toggle-hw-accordion" data-target-id="${id}" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <span class="accordion-title-text">${escapeHtml(hw.title)}</span>
+            <span class="accordion-toggle-text">${isOpen ? 'Thu gọn' : 'Chi tiết'}</span>
+          </button>
+          <div id="hw-acc-body-${id}" class="accordion-body${isOpen ? '' : ' hidden'}"></div>
         `;
-      })
-      .join('');
+        if (isOpen) {
+          const cachedDetail = state.hwDetailsMap.get(id);
+          const bodyEl = itemEl.querySelector(`#hw-acc-body-${id}`);
+          if (cachedDetail) {
+            bodyEl.innerHTML = buildHomeworkDetailBodyHtml(cachedDetail);
+          } else {
+            fetchAndRenderHomeworkDetail(id, false);
+          }
+        }
+      } else {
+        const prevStamp = itemEl.dataset.stamp;
+        itemEl.classList.toggle('is-open', isOpen);
+        const headerBtn = itemEl.querySelector('.accordion-header');
+        const titleEl = itemEl.querySelector('.accordion-title-text');
+        const toggleEl = itemEl.querySelector('.accordion-toggle-text');
+        const bodyEl = itemEl.querySelector(`#hw-acc-body-${id}`);
+
+        if (headerBtn) headerBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        if (titleEl && titleEl.textContent !== hw.title) titleEl.textContent = hw.title;
+        if (toggleEl) toggleEl.textContent = isOpen ? 'Thu gọn' : 'Chi tiết';
+        if (bodyEl) bodyEl.classList.toggle('hidden', !isOpen);
+
+        if (prevStamp !== stamp) {
+          itemEl.dataset.stamp = stamp;
+          invalidateSwrCache(`student_hw_detail_${id}`);
+          if (isOpen) {
+            fetchAndRenderHomeworkDetail(id, true);
+          } else {
+            state.hwDetailsMap.delete(id);
+          }
+        }
+      }
+
+      const currentChildAtIdx = container.children[idx];
+      if (currentChildAtIdx !== itemEl) {
+        container.insertBefore(itemEl, currentChildAtIdx || null);
+      }
+    });
   }
 
-  async function loadStudentHomeworks() {
+  async function fetchAndRenderHomeworkDetail(targetId, backgroundRefresh = false) {
+    const id = Number(targetId);
+    const bodyEl = document.getElementById(`hw-acc-body-${id}`);
+    if (!bodyEl) return;
+
     try {
-      const data = await apiRequest('/student/homeworks');
-      state.homeworks = data.homeworks || [];
-      renderStudentHomeworks();
+      await swrFetch({
+        cacheKey: `student_hw_detail_${id}`,
+        endpoint: `/student/homeworks/${id}`,
+        background: backgroundRefresh,
+        onFirstLoadSkeleton: () => {
+          bodyEl.innerHTML = renderSkeletonCardsHtml(1);
+        },
+        onData: (data) => {
+          if (!data || !data.homework) return;
+          state.hwDetailsMap.set(id, data.homework);
+          const currentBody = document.getElementById(`hw-acc-body-${id}`);
+          if (currentBody && state.expandedHwIds.has(id)) {
+            currentBody.innerHTML = buildHomeworkDetailBodyHtml(data.homework);
+          }
+        }
+      });
     } catch (err) {
-      showToast(err.message, 'error');
+      if (!backgroundRefresh && bodyEl) {
+        bodyEl.innerHTML = `<p class="card-meta">${escapeHtml(err.message)}</p>`;
+      }
     }
   }
 
-  // Modal nop BTVN co nen Canvas
+  function toggleHomeworkAccordion(targetId) {
+    const id = Number(targetId);
+    const itemEl = document.querySelector(`.accordion-item[data-hw-target-id="${id}"]`);
+    const bodyEl = document.getElementById(`hw-acc-body-${id}`);
+    if (!itemEl || !bodyEl) return;
+
+    if (state.expandedHwIds.has(id)) {
+      state.expandedHwIds.delete(id);
+      itemEl.classList.remove('is-open');
+      bodyEl.classList.add('hidden');
+      const headerBtn = itemEl.querySelector('.accordion-header');
+      const toggleEl = itemEl.querySelector('.accordion-toggle-text');
+      if (headerBtn) headerBtn.setAttribute('aria-expanded', 'false');
+      if (toggleEl) toggleEl.textContent = 'Chi tiết';
+      return;
+    }
+
+    state.expandedHwIds.add(id);
+    itemEl.classList.add('is-open');
+    bodyEl.classList.remove('hidden');
+    const headerBtn = itemEl.querySelector('.accordion-header');
+    const toggleEl = itemEl.querySelector('.accordion-toggle-text');
+    if (headerBtn) headerBtn.setAttribute('aria-expanded', 'true');
+    if (toggleEl) toggleEl.textContent = 'Thu gọn';
+
+    const cachedDetail = state.hwDetailsMap.get(id);
+    if (cachedDetail) {
+      bodyEl.innerHTML = buildHomeworkDetailBodyHtml(cachedDetail);
+      fetchAndRenderHomeworkDetail(id, true);
+    } else {
+      fetchAndRenderHomeworkDetail(id, false);
+    }
+  }
+
+  async function loadStudentHomeworks({ background = false } = {}) {
+    try {
+      await swrFetch({
+        cacheKey: 'student_homeworks_list',
+        endpoint: '/student/homeworks',
+        background,
+        onFirstLoadSkeleton: () => {
+          document.getElementById('studentHomeworkList').innerHTML = renderSkeletonBarsHtml(4);
+        },
+        onData: (data) => {
+          state.homeworks = (data && data.homeworks) || [];
+          reconcileHomeworkAccordionList();
+        }
+      });
+    } catch (err) {
+      if (!background) showToast(err.message, 'error');
+    }
+  }
+
+  // Modal Nop anh BTVN
   function clearStagedFiles() {
     for (const item of state.stagedFiles) {
       if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -344,7 +661,7 @@
         (item, index) => `
           <div class="thumb-box">
             <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(item.previewUrl)}" data-caption="Ảnh chuẩn bị nộp ${index + 1} (${formatFileSize(item.file.size)})">
-              <img class="thumb-img" src="${escapeHtml(item.previewUrl)}" alt="Ảnh chuẩn bị nộp">
+              <img class="thumb-img" src="${escapeHtml(item.previewUrl)}" alt="Ảnh chuẩn bị nộp" loading="lazy">
             </button>
             <button type="button" class="thumb-delete-btn js-remove-staged-img" data-index="${index}">
               Bỏ chọn (${formatFileSize(item.file.size)})
@@ -356,19 +673,21 @@
   }
 
   function openSubmitHomeworkModal(targetId) {
-    const hw = state.homeworks.find((x) => x.target_id === Number(targetId));
-    if (!hw) return;
+    const id = Number(targetId);
+    const detail = state.hwDetailsMap.get(id) || state.homeworks.find((x) => Number(x.target_id) === id);
+    if (!detail) return;
 
-    state.activeHwTarget = hw;
+    state.activeHwTarget = detail;
     clearStagedFiles();
     renderStagedHomeworkPreviews();
 
-    document.getElementById('submitHwModalTitle').textContent = `Nộp bài: ${hw.title}`;
-    document.getElementById('submitHwModalDesc').textContent = `Hạn nộp: ${formatVietnamDateTimeDisplay(hw.due_at)} (UTC+7)`;
+    document.getElementById('submitHwModalTitle').textContent = `Nộp bài: ${detail.title}`;
+    document.getElementById('submitHwModalDesc').textContent = `Hạn nộp: ${formatVietnamDateTimeDisplay(detail.due_at)} (UTC+7)`;
 
     const modeGroup = document.getElementById('hwModeGroup');
     const modeSelect = document.getElementById('hwSubmitModeSelect');
-    if (hw.images && hw.images.length > 0) {
+    const hasExistingImages = Boolean(detail.images && detail.images.length > 0);
+    if (hasExistingImages) {
       modeGroup.classList.remove('hidden');
       modeSelect.value = 'append';
     } else {
@@ -414,6 +733,7 @@
       return;
     }
 
+    const targetId = Number(state.activeHwTarget.target_id);
     const confirmBtn = document.getElementById('confirmSubmitHwBtn');
     const mode = document.getElementById('hwSubmitModeSelect').value;
 
@@ -427,14 +747,26 @@
       confirmBtn.disabled = true;
       confirmBtn.textContent = 'Đang tải ảnh bài làm lên...';
 
-      const res = await apiRequest(`/student/homeworks/${state.activeHwTarget.target_id}/submit`, {
+      const res = await apiRequest(`/student/homeworks/${targetId}/submit`, {
         method: 'POST',
         body: formData
       });
 
       showToast(res.message || 'Nộp bài tập thành công.', 'success');
       closeSubmitHomeworkModal();
-      await loadStudentHomeworks();
+
+      // Tu dong chuyen sang tab "Da lam", mo san bai vua nop va cap nhat ngay lap tuc
+      invalidateSwrCache('student_homeworks_list');
+      invalidateSwrCache(`student_hw_detail_${targetId}`);
+      state.hwDetailsMap.delete(targetId);
+      state.hwSubTab = 'done';
+      state.expandedHwIds.add(targetId);
+
+      await Promise.all([
+        loadStudentHomeworks({ background: true }),
+        fetchAndRenderHomeworkDetail(targetId, false)
+      ]);
+      if (state.autoSync) state.autoSync.refreshBaseline();
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
@@ -443,109 +775,243 @@
     }
   }
 
-  // Kho tai lieu phia hoc sinh
-  function updateGradeTabsUi() {
-    const tabsWrap = document.getElementById('studentGradeTabs');
-    const noteEl = document.getElementById('studentMaterialPermissionNote');
-    const myGrade = state.user ? state.user.grade : 6;
+  // =========================================================================
+  // 3. KHO TAI LIEU HOC SINH (DUNG KHOI LOP, THANH NGANG XO XUONG, KHONG TAI TRUOC ANH)
+  // =========================================================================
+  function buildMaterialDetailBodyHtml(matDetail) {
+    const isImage = matDetail.file_type === 'image' && matDetail.file_url;
+    const previewHtml = isImage
+      ? `<div class="form-group">
+           <span class="form-label">Xem trước tài liệu hình ảnh (bấm vào ảnh để phóng to):</span>
+           <div class="thumb-grid">
+             <div class="thumb-box">
+               <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(matDetail.file_url)}" data-caption="${escapeHtml(matDetail.note)}">
+                 <img class="thumb-img" src="${escapeHtml(matDetail.file_url)}" alt="${escapeHtml(matDetail.note)}" loading="lazy" decoding="async">
+               </button>
+             </div>
+           </div>
+         </div>`
+      : '';
 
-    if (state.allowCrossGradeMaterials) {
-      tabsWrap.classList.remove('hidden');
-      noteEl.textContent = `Mặc định hiển thị mục Lớp ${myGrade}. Bạn có thể chuyển xem tài liệu các khối Lớp 6 đến Lớp 9.`;
-    } else {
-      tabsWrap.classList.add('hidden');
-      state.selectedMaterialGrade = myGrade;
-      noteEl.textContent = `Danh sách tài liệu học tập dành cho Lớp ${myGrade}.`;
+    return `
+      <p class="card-meta">
+        <strong>Ngày đăng:</strong> ${escapeHtml(formatVietnamDateTimeDisplay(matDetail.created_at))} (UTC+7)<br>
+        <strong>Định dạng tệp:</strong> ${escapeHtml((matDetail.file_ext || '').toUpperCase())} |
+        <strong>Dung lượng:</strong> ${escapeHtml(formatFileSize(matDetail.file_size))}
+      </p>
+      ${previewHtml}
+      <div class="btn-group">
+        ${
+          isImage
+            ? `<button type="button" class="btn btn-secondary js-zoom-img" data-url="${escapeHtml(matDetail.file_url)}" data-caption="${escapeHtml(matDetail.note)}">Phóng to ảnh</button>`
+            : ''
+        }
+        <button type="button" class="btn btn-primary js-download-material" data-id="${matDetail.id}">
+          Tải tài liệu về máy (${escapeHtml(matDetail.file_ext)})
+        </button>
+      </div>
+    `;
+  }
+
+  function makeMaterialStamp(mat) {
+    return `${mat.note || ''}|${mat.updated_at || ''}|${mat.file_size || 0}`;
+  }
+
+  function reconcileMaterialsAccordionList() {
+    const container = document.getElementById('studentMaterialsList');
+    const keyword = document.getElementById('studentMaterialSearchInput').value.trim().toLowerCase();
+    const all = Array.isArray(state.materials) ? state.materials : [];
+    const list = keyword
+      ? all.filter((m) => String(m.note || '').toLowerCase().includes(keyword))
+      : all;
+
+    const myGrade = (state.user && state.user.grade) || '';
+    if (list.length === 0) {
+      container.innerHTML = `<div class="empty-state">${
+        keyword
+          ? 'Không tìm thấy tài liệu nào khớp từ khóa vừa nhập.'
+          : `Chưa có tài liệu nào trong mục Lớp ${myGrade}.`
+      }</div>`;
+      return;
     }
 
-    tabsWrap.querySelectorAll('.grade-tab-btn').forEach((btn) => {
-      const g = Number(btn.dataset.grade);
-      btn.classList.toggle('active', g === Number(state.selectedMaterialGrade));
+    if (container.querySelector('.empty-state, .skeleton-stack')) {
+      container.innerHTML = '';
+    }
+
+    const existingMap = new Map();
+    container.querySelectorAll('.accordion-item[data-mat-id]').forEach((el) => {
+      existingMap.set(Number(el.dataset.matId), el);
+    });
+
+    const desiredIds = new Set(list.map((m) => Number(m.id)));
+    for (const [id, el] of existingMap.entries()) {
+      if (!desiredIds.has(id)) {
+        el.remove();
+        existingMap.delete(id);
+      }
+    }
+
+    list.forEach((mat, idx) => {
+      const id = Number(mat.id);
+      const isOpen = state.expandedMaterialIds.has(id);
+      const stamp = makeMaterialStamp(mat);
+      let itemEl = existingMap.get(id);
+
+      if (!itemEl) {
+        itemEl = document.createElement('div');
+        itemEl.className = `accordion-item${isOpen ? ' is-open' : ''}`;
+        itemEl.dataset.matId = String(id);
+        itemEl.dataset.stamp = stamp;
+        itemEl.innerHTML = `
+          <button type="button" class="accordion-header js-toggle-mat-accordion" data-mat-id="${id}" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <span class="accordion-title-text">${escapeHtml(mat.note)}</span>
+            <span class="accordion-toggle-text">${isOpen ? 'Thu gọn' : 'Chi tiết'}</span>
+          </button>
+          <div id="mat-acc-body-${id}" class="accordion-body${isOpen ? '' : ' hidden'}"></div>
+        `;
+        if (isOpen) {
+          const cachedDetail = state.materialDetailsMap.get(id);
+          const bodyEl = itemEl.querySelector(`#mat-acc-body-${id}`);
+          if (cachedDetail) {
+            bodyEl.innerHTML = buildMaterialDetailBodyHtml(cachedDetail);
+          } else {
+            fetchAndRenderMaterialDetail(id, false);
+          }
+        }
+      } else {
+        const prevStamp = itemEl.dataset.stamp;
+        itemEl.classList.toggle('is-open', isOpen);
+        const headerBtn = itemEl.querySelector('.accordion-header');
+        const titleEl = itemEl.querySelector('.accordion-title-text');
+        const toggleEl = itemEl.querySelector('.accordion-toggle-text');
+        const bodyEl = itemEl.querySelector(`#mat-acc-body-${id}`);
+
+        if (headerBtn) headerBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        if (titleEl && titleEl.textContent !== mat.note) titleEl.textContent = mat.note;
+        if (toggleEl) toggleEl.textContent = isOpen ? 'Thu gọn' : 'Chi tiết';
+        if (bodyEl) bodyEl.classList.toggle('hidden', !isOpen);
+
+        if (prevStamp !== stamp) {
+          itemEl.dataset.stamp = stamp;
+          invalidateSwrCache(`student_mat_detail_${id}`);
+          if (isOpen) {
+            fetchAndRenderMaterialDetail(id, true);
+          } else {
+            state.materialDetailsMap.delete(id);
+          }
+        }
+      }
+
+      const currentChildAtIdx = container.children[idx];
+      if (currentChildAtIdx !== itemEl) {
+        container.insertBefore(itemEl, currentChildAtIdx || null);
+      }
     });
   }
 
-  async function loadStudentMaterials() {
+  async function fetchAndRenderMaterialDetail(materialId, backgroundRefresh = false) {
+    const id = Number(materialId);
+    const bodyEl = document.getElementById(`mat-acc-body-${id}`);
+    if (!bodyEl) return;
+
     try {
-      const grade = state.selectedMaterialGrade || (state.user && state.user.grade) || 6;
-      const search = document.getElementById('studentMaterialSearchInput').value.trim();
-      const params = new URLSearchParams({ grade: String(grade) });
-      if (search) params.set('search', search);
-
-      const data = await apiRequest(`/materials?${params.toString()}`);
-      state.allowCrossGradeMaterials = Boolean(data.allowCrossGradeMaterials);
-      updateGradeTabsUi();
-
-      const listEl = document.getElementById('studentMaterialsList');
-      const items = data.materials || [];
-      if (items.length === 0) {
-        listEl.innerHTML = `<div class="empty-state">Chưa có tài liệu nào trong mục Lớp ${grade}.</div>`;
-        return;
-      }
-
-      listEl.innerHTML = items
-        .map((mat) => {
-          const isImage = mat.file_type === 'image';
-          const previewHtml = isImage
-            ? `<div class="thumb-grid">
-                 <div class="thumb-box">
-                   <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(mat.file_url)}" data-caption="${escapeHtml(mat.note)}">
-                     <img class="thumb-img" src="${escapeHtml(mat.file_url)}" alt="${escapeHtml(mat.note)}">
-                   </button>
-                 </div>
-               </div>`
-            : '';
-
-          return `
-            <article class="card">
-              <div class="card-header-row">
-                <div>
-                  <h3 class="card-title">${escapeHtml(mat.note)}</h3>
-                  <p class="card-meta">
-                    Định dạng: <strong>${escapeHtml(mat.file_ext.toUpperCase())}</strong> |
-                    Dung lượng: ${escapeHtml(formatFileSize(mat.file_size))} |
-                    Ngày đăng: ${escapeHtml(formatVietnamDateTimeDisplay(mat.created_at))}
-                  </p>
-                </div>
-                <span class="badge badge-grade">Lớp ${mat.grade}</span>
-              </div>
-              ${previewHtml}
-              <div class="btn-group">
-                ${
-                  isImage
-                    ? `<button type="button" class="btn btn-secondary js-zoom-img" data-url="${escapeHtml(mat.file_url)}" data-caption="${escapeHtml(mat.note)}">Xem trước ảnh</button>`
-                    : ''
-                }
-                <button type="button" class="btn btn-primary js-download-material" data-id="${mat.id}">
-                  Tải tài liệu về máy (${escapeHtml(mat.file_ext)})
-                </button>
-              </div>
-            </article>
-          `;
-        })
-        .join('');
+      await swrFetch({
+        cacheKey: `student_mat_detail_${id}`,
+        endpoint: `/materials/${id}`,
+        background: backgroundRefresh,
+        onFirstLoadSkeleton: () => {
+          bodyEl.innerHTML = renderSkeletonCardsHtml(1);
+        },
+        onData: (data) => {
+          if (!data || !data.material) return;
+          state.materialDetailsMap.set(id, data.material);
+          const currentBody = document.getElementById(`mat-acc-body-${id}`);
+          if (currentBody && state.expandedMaterialIds.has(id)) {
+            currentBody.innerHTML = buildMaterialDetailBodyHtml(data.material);
+          }
+        }
+      });
     } catch (err) {
-      showToast(err.message, 'error');
+      if (!backgroundRefresh && bodyEl) {
+        bodyEl.innerHTML = `<p class="card-meta">${escapeHtml(err.message)}</p>`;
+      }
+    }
+  }
+
+  function toggleMaterialAccordion(materialId) {
+    const id = Number(materialId);
+    const itemEl = document.querySelector(`.accordion-item[data-mat-id="${id}"]`);
+    const bodyEl = document.getElementById(`mat-acc-body-${id}`);
+    if (!itemEl || !bodyEl) return;
+
+    if (state.expandedMaterialIds.has(id)) {
+      state.expandedMaterialIds.delete(id);
+      itemEl.classList.remove('is-open');
+      bodyEl.classList.add('hidden');
+      const headerBtn = itemEl.querySelector('.accordion-header');
+      const toggleEl = itemEl.querySelector('.accordion-toggle-text');
+      if (headerBtn) headerBtn.setAttribute('aria-expanded', 'false');
+      if (toggleEl) toggleEl.textContent = 'Chi tiết';
+      return;
+    }
+
+    state.expandedMaterialIds.add(id);
+    itemEl.classList.add('is-open');
+    bodyEl.classList.remove('hidden');
+    const headerBtn = itemEl.querySelector('.accordion-header');
+    const toggleEl = itemEl.querySelector('.accordion-toggle-text');
+    if (headerBtn) headerBtn.setAttribute('aria-expanded', 'true');
+    if (toggleEl) toggleEl.textContent = 'Thu gọn';
+
+    const cachedDetail = state.materialDetailsMap.get(id);
+    if (cachedDetail) {
+      bodyEl.innerHTML = buildMaterialDetailBodyHtml(cachedDetail);
+      fetchAndRenderMaterialDetail(id, true);
+    } else {
+      fetchAndRenderMaterialDetail(id, false);
+    }
+  }
+
+  async function loadStudentMaterials({ background = false } = {}) {
+    try {
+      await swrFetch({
+        cacheKey: 'student_materials_list',
+        endpoint: '/materials',
+        background,
+        onFirstLoadSkeleton: () => {
+          document.getElementById('studentMaterialsList').innerHTML = renderSkeletonBarsHtml(4);
+        },
+        onData: (data) => {
+          state.materials = (data && data.materials) || [];
+          reconcileMaterialsAccordionList();
+        }
+      });
+    } catch (err) {
+      if (!background) showToast(err.message, 'error');
     }
   }
 
   function bindEvents() {
-    document.getElementById('refreshOverviewBtn').addEventListener('click', loadOverview);
-    document.getElementById('refreshStudentHwBtn').addEventListener('click', loadStudentHomeworks);
-
-    document.getElementById('studentMaterialSearchBtn').addEventListener('click', loadStudentMaterials);
-    document.getElementById('studentMaterialSearchInput').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        loadStudentMaterials();
-      }
+    // Sub-tabs loc BTVN (BT chua lam / Da lam)
+    document.getElementById('hwFilterPendingBtn').addEventListener('click', () => {
+      if (state.hwSubTab === 'pending') return;
+      state.hwSubTab = 'pending';
+      reconcileHomeworkAccordionList();
     });
 
-    document.querySelectorAll('#studentGradeTabs .grade-tab-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.selectedMaterialGrade = Number(btn.dataset.grade);
-        updateGradeTabsUi();
-        loadStudentMaterials();
-      });
+    document.getElementById('hwFilterDoneBtn').addEventListener('click', () => {
+      if (state.hwSubTab === 'done') return;
+      state.hwSubTab = 'done';
+      reconcileHomeworkAccordionList();
+    });
+
+    // Tim kiem tuc thi trong danh sach tai lieu da tai ve
+    document.getElementById('studentMaterialSearchInput').addEventListener('input', () => {
+      clearTimeout(state.materialSearchTimer);
+      state.materialSearchTimer = setTimeout(() => {
+        reconcileMaterialsAccordionList();
+      }, 120);
     });
 
     // Modal nop BTVN
@@ -576,11 +1042,21 @@
         return;
       }
 
+      const hwAccBtn = e.target.closest('.js-toggle-hw-accordion');
+      if (hwAccBtn) {
+        toggleHomeworkAccordion(hwAccBtn.dataset.targetId);
+        return;
+      }
+
+      const matAccBtn = e.target.closest('.js-toggle-mat-accordion');
+      if (matAccBtn) {
+        toggleMaterialAccordion(matAccBtn.dataset.matId);
+        return;
+      }
+
       const toggleCycleBtn = e.target.closest('.js-toggle-cycle-detail');
       if (toggleCycleBtn) {
-        const cycleId = toggleCycleBtn.dataset.cycleId;
-        const box = document.getElementById(`student-cycle-detail-${cycleId}`);
-        if (box) box.classList.toggle('hidden');
+        await toggleArchiveCycleDetail(toggleCycleBtn.dataset.cycleId);
         return;
       }
 
@@ -603,8 +1079,8 @@
 
       const delSubmittedImgBtn = e.target.closest('.js-delete-submitted-img');
       if (delSubmittedImgBtn) {
-        const targetId = delSubmittedImgBtn.dataset.targetId;
-        const imageId = delSubmittedImgBtn.dataset.imageId;
+        const targetId = Number(delSubmittedImgBtn.dataset.targetId);
+        const imageId = Number(delSubmittedImgBtn.dataset.imageId);
         openConfirmDialog({
           title: 'Xóa ảnh bài làm',
           message: 'Bạn có chắc muốn xóa ảnh này khỏi bài đã nộp?',
@@ -616,7 +1092,15 @@
                 method: 'DELETE'
               });
               showToast(res.message, 'success');
-              await loadStudentHomeworks();
+              invalidateSwrCache('student_homeworks_list');
+              invalidateSwrCache(`student_hw_detail_${targetId}`);
+              state.hwDetailsMap.delete(targetId);
+
+              await Promise.all([
+                loadStudentHomeworks({ background: true }),
+                state.expandedHwIds.has(targetId) ? fetchAndRenderHomeworkDetail(targetId, false) : Promise.resolve()
+              ]);
+              if (state.autoSync) state.autoSync.refreshBaseline();
             } catch (err) {
               showToast(err.message, 'error');
             }
@@ -633,13 +1117,30 @@
   }
 
   async function bootstrap() {
-    if (!getAuthToken()) {
+    const token = getAuthToken();
+    if (!token) {
       window.location.href = 'index.html';
       return;
     }
 
+    const storedUser = getStoredUser();
+    if (storedUser && storedUser.role === 'student') {
+      state.user = storedUser;
+    }
+
+    bindGlobalModals();
+    setupTabs();
+    bindEvents();
+
     try {
-      const me = await apiRequest('/auth/me');
+      // Hien thi tuc thi tu SWR cache (neu da co) va xac thuc dong thoi song song bang Promise.all
+      const [me] = await Promise.all([
+        apiRequest('/auth/me'),
+        loadOverview({ background: false }),
+        loadStudentHomeworks({ background: true }),
+        loadStudentMaterials({ background: true })
+      ]);
+
       if (!me.user || me.user.role !== 'student') {
         if (me.user && me.user.role === 'admin') {
           window.location.href = 'admin.html';
@@ -651,12 +1152,27 @@
       }
 
       state.user = me.user;
-      state.selectedMaterialGrade = me.user.grade;
+      saveAuthSession(token, me.user);
 
-      bindGlobalModals();
-      setupTabs();
-      bindEvents();
-      await loadOverview();
+      // Bat dong bo tu dong ngam (khi co thay doi tu giao vien hoac quay lai ung dung tu nen dien thoai)
+      state.autoSync = startAutoSync({
+        intervalMs: 12000,
+        onScopesChanged: async (changedScopes) => {
+          const tasks = [];
+          if (changedScopes.includes('overview') || changedScopes.includes('scores')) {
+            tasks.push(loadOverview({ background: true }));
+          }
+          if (changedScopes.includes('homeworks')) {
+            tasks.push(loadStudentHomeworks({ background: true }));
+          }
+          if (changedScopes.includes('materials')) {
+            tasks.push(loadStudentMaterials({ background: true }));
+          }
+          if (tasks.length > 0) {
+            await Promise.all(tasks);
+          }
+        }
+      });
     } catch (_) {
       clearAuthSession();
       window.location.href = 'index.html';

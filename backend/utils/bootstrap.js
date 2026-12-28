@@ -6,6 +6,45 @@ const { getVietnamNow } = require('./time');
 
 const PIN_REGEX = /^\d{6}$/;
 
+const PERFORMANCE_INDEXES = [
+  { table: 'students', index: 'idx_students_grade_name', columns: '(grade, full_name)' },
+  { table: 'student_schedules', index: 'idx_schedules_day_start', columns: '(day_of_week, start_time)' },
+  { table: 'mock_scores', index: 'idx_mock_scores_student_date', columns: '(student_id, exam_date)' },
+  { table: 'tuition_cycles', index: 'idx_cycles_student_num', columns: '(student_id, cycle_number)' },
+  { table: 'attendance_sessions', index: 'idx_attendance_student_cycle_at', columns: '(student_id, tuition_cycle_id, attended_at)' },
+  { table: 'attendance_sessions', index: 'idx_attendance_updated', columns: '(updated_at)' },
+  { table: 'homeworks', index: 'idx_homeworks_created', columns: '(created_at)' },
+  { table: 'homeworks', index: 'idx_homeworks_grade', columns: '(target_grade)' },
+  { table: 'homework_targets', index: 'idx_hw_targets_student_status', columns: '(student_id, status)' },
+  { table: 'homework_targets', index: 'idx_hw_targets_submitted', columns: '(submitted_at)' },
+  { table: 'materials', index: 'idx_materials_grade_created', columns: '(grade, created_at)' }
+];
+
+async function ensurePerformanceIndexes() {
+  const [existingRows] = await pool.query(
+    `SELECT TABLE_NAME, INDEX_NAME
+     FROM INFORMATION_SCHEMA.STATISTICS
+     WHERE TABLE_SCHEMA = DATABASE()`
+  );
+
+  const existingSet = new Set(
+    existingRows.map((r) => `${String(r.TABLE_NAME).toLowerCase()}.${String(r.INDEX_NAME).toLowerCase()}`)
+  );
+
+  for (const item of PERFORMANCE_INDEXES) {
+    const key = `${item.table.toLowerCase()}.${item.index.toLowerCase()}`;
+    if (!existingSet.has(key)) {
+      try {
+        await pool.query(`ALTER TABLE ${item.table} ADD INDEX ${item.index} ${item.columns}`);
+      } catch (err) {
+        if (!String(err.message || '').includes('Duplicate key name')) {
+          console.error(`Khong the tao chi muc ${item.index}:`, err.message);
+        }
+      }
+    }
+  }
+}
+
 async function runSchemaSql() {
   const schemaPath = path.join(__dirname, '..', 'sql', 'schema.sql');
   const rawSql = fs.readFileSync(schemaPath, 'utf8');
@@ -25,13 +64,6 @@ async function runSchemaSql() {
     await pool.query(stmt);
   }
 
-  const now = getVietnamNow();
-  await pool.query(
-    `INSERT IGNORE INTO app_settings (setting_key, setting_value, updated_at)
-     VALUES ('allow_cross_grade_materials', '1', ?)`,
-    [now]
-  );
-
   // Tu dong bo sung cot session_type cho CSDL da khoi tao truoc do
   const [cols] = await pool.query(
     `SELECT COLUMN_NAME
@@ -48,6 +80,8 @@ async function runSchemaSql() {
        AFTER schedule_slot`
     );
   }
+
+  await ensurePerformanceIndexes();
 }
 
 async function seedInitialAdmin({ username, pin, forceReset = false }) {

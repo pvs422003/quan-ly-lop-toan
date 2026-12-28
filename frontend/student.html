@@ -16,7 +16,7 @@
           <h1 class="brand-title">Lớp Toán Thầy Sơn</h1>
           <span class="role-pill role-pill-student">Học sinh</span>
         </div>
-        <span id="studentHeaderInfo" class="brand-user">Đang tải thông tin học sinh...</span>
+        <span id="studentHeaderInfo" class="brand-user">Đang đồng bộ hồ sơ...</span>
       </div>
       <div class="header-actions">
         <button type="button" id="openChangePinBtn" class="btn btn-secondary btn-header">Đổi mã</button>
@@ -29,11 +29,11 @@
     <div class="nav-inner nav-inner-4">
       <button type="button" class="nav-tab active" data-tab="progress">
         <span class="nav-label-mobile">Buổi học</span>
-        <span class="nav-label-desktop">Buổi đã học (12 buổi)</span>
+        <span class="nav-label-desktop">Buổi học & Lịch học</span>
       </button>
-      <button type="button" class="nav-tab" data-tab="schedule">
-        <span class="nav-label-mobile">Lịch & Điểm</span>
-        <span class="nav-label-desktop">Lịch học & Điểm thử</span>
+      <button type="button" class="nav-tab" data-tab="scores">
+        <span class="nav-label-mobile">Điểm</span>
+        <span class="nav-label-desktop">Điểm kiểm tra</span>
       </button>
       <button type="button" class="nav-tab" data-tab="homework">
         <span class="nav-label-mobile">BTVN</span>
@@ -47,19 +47,21 @@
   </nav>
 
   <main class="main-container">
-    <!-- Tab 1: Thong ke buoi hoc chu ky 12 buoi va lich su -->
+    <!-- Tab 1: Lich hoc co dinh (tren cung) + Thong ke chu ky X/12 buoi + Lich su cac buoi da hoc -->
     <section id="tab-progress" class="tab-panel">
       <div class="section-header">
         <div>
-          <h2 class="section-title">Thống kê buổi học cá nhân</h2>
-          <p class="section-note">Thời gian điểm danh ghi nhận theo múi giờ Việt Nam (UTC+7)</p>
+          <h2 class="section-title">Lịch học & Thống kê buổi học</h2>
+          <p class="section-note">Thời gian điểm danh ghi nhận tự động theo múi giờ Việt Nam (UTC+7)</p>
         </div>
-        <button type="button" id="refreshOverviewBtn" class="btn btn-secondary">Tải lại dữ liệu</button>
       </div>
 
-      <div id="studentCycleSummaryCard" class="card">
-        <p class="card-meta">Đang tải tiến độ chu kỳ học...</p>
+      <div class="card">
+        <h3 class="card-title">Lịch học cố định hàng tuần</h3>
+        <div id="studentSchedulesContainer"></div>
       </div>
+
+      <div id="studentCycleSummaryCard" class="card"></div>
 
       <div class="card">
         <h3 class="card-title">Các buổi đã học trong chu kỳ hiện tại</h3>
@@ -72,69 +74,61 @@
       </div>
     </section>
 
-    <!-- Tab 2: Lich hoc co dinh va diem kiem tra thu -->
-    <section id="tab-schedule" class="tab-panel hidden">
+    <!-- Tab 2: Muc Diem (chi hien thi diem kiem tra thu va ghi chu lien quan den diem) -->
+    <section id="tab-scores" class="tab-panel hidden">
       <div class="section-header">
         <div>
-          <h2 class="section-title">Lịch học tại chỗ thầy & Điểm kiểm tra thử</h2>
-          <p class="section-note">Theo dõi lịch học hàng tuần và kết quả các bài thi thử</p>
+          <h2 class="section-title">Điểm kiểm tra thử</h2>
+          <p class="section-note">Kết quả các đợt kiểm tra thử và ghi chú nhận xét điểm số</p>
         </div>
       </div>
 
-      <div class="card">
-        <h3 class="card-title">Lịch học cố định hàng tuần</h3>
-        <div id="studentSchedulesContainer"></div>
-      </div>
-
-      <div class="card">
-        <h3 class="card-title">Kết quả điểm kiểm tra thử</h3>
-        <div id="studentMockScoresContainer"></div>
-      </div>
+      <div id="studentMockScoresContainer"></div>
     </section>
 
-    <!-- Tab 3: Bai tap ve nha va Nop bai -->
+    <!-- Tab 3: Bai tap ve nha (2 muc BT chua lam / Da lam, hien thi thanh ngang xo xuong) -->
     <section id="tab-homework" class="tab-panel hidden">
       <div class="section-header">
         <div>
-          <h2 class="section-title">Bài tập về nhà được giao</h2>
-          <p class="section-note">Chụp trực tiếp hoặc chọn nhiều ảnh bài làm (tự động tối ưu dung lượng 4G). Hạn nộp tính theo giờ Việt Nam (UTC+7).</p>
+          <h2 class="section-title">Bài tập về nhà</h2>
+          <p class="section-note">Bấm vào tên bài tập để xem đề và nộp ảnh bài làm (Hạn nộp tính theo giờ Việt Nam UTC+7)</p>
         </div>
-        <button type="button" id="refreshStudentHwBtn" class="btn btn-secondary">Tải lại BTVN</button>
       </div>
 
-      <div id="studentHomeworkList"></div>
+      <div class="sub-tabs" role="tablist" aria-label="Phân loại bài tập về nhà">
+        <button type="button" id="hwFilterPendingBtn" class="sub-tab-btn active" data-hw-tab="pending">
+          BT chưa làm
+        </button>
+        <button type="button" id="hwFilterDoneBtn" class="sub-tab-btn" data-hw-tab="done">
+          Đã làm
+        </button>
+      </div>
+
+      <div id="studentHomeworkList" class="accordion-list"></div>
     </section>
 
-    <!-- Tab 4: Kho tai lieu hoc tap -->
+    <!-- Tab 4: Kho tai lieu hoc tap (khoa dung khoi lop cua hoc sinh, hien thi thanh ngang xo xuong) -->
     <section id="tab-materials" class="tab-panel hidden">
       <div class="section-header">
         <div>
           <h2 class="section-title">Kho tài liệu học tập</h2>
-          <p id="studentMaterialPermissionNote" class="section-note">Đang kiểm tra quyền truy cập tài liệu...</p>
+          <p id="studentMaterialGradeNote" class="section-note">Tài liệu học tập theo khối lớp của bạn</p>
         </div>
-      </div>
-
-      <div id="studentGradeTabs" class="grade-tabs hidden">
-        <button type="button" class="grade-tab-btn" data-grade="6">Lớp 6</button>
-        <button type="button" class="grade-tab-btn" data-grade="7">Lớp 7</button>
-        <button type="button" class="grade-tab-btn" data-grade="8">Lớp 8</button>
-        <button type="button" class="grade-tab-btn" data-grade="9">Lớp 9</button>
       </div>
 
       <div class="filter-bar">
         <div class="filter-item">
-          <label class="form-label" for="studentMaterialSearchInput">Tìm tài liệu theo ghi chú</label>
+          <label class="form-label" for="studentMaterialSearchInput">Tìm tài liệu theo tên hoặc ghi chú</label>
           <input
             type="text"
             id="studentMaterialSearchInput"
             class="form-control"
-            placeholder="Nhập từ khóa tên tài liệu hoặc trường..."
+            placeholder="Nhập từ khóa tên tài liệu..."
           >
         </div>
-        <button type="button" id="studentMaterialSearchBtn" class="btn btn-primary">Tìm tài liệu</button>
       </div>
 
-      <div id="studentMaterialsList"></div>
+      <div id="studentMaterialsList" class="accordion-list"></div>
     </section>
   </main>
 
@@ -156,7 +150,7 @@
           </div>
           <input type="file" id="hwCameraInput" class="hidden" accept="image/*" capture="environment">
           <input type="file" id="hwGalleryInput" class="hidden" accept=".jpg,.jpeg,.png,.webp,image/*" multiple>
-          <span class="form-hint">Ảnh sẽ tự động thu gọn về tối đa 1280px để gửi nhanh qua mạng di động.</span>
+          <span class="form-hint">Ảnh tự động nén tối ưu về tối đa 1280px để gửi nhanh trên mạng 4G.</span>
         </div>
 
         <div id="hwModeGroup" class="form-group hidden">

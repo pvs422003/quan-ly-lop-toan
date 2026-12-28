@@ -1,7 +1,7 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const pool = require('../config/db');
-const { authenticate, requireAdmin } = require('../middleware/auth');
+const { authenticate, requireAdmin, invalidateAuthUserCache } = require('../middleware/auth');
 const { PIN_REGEX } = require('../utils/bootstrap');
 const { getVietnamNow, isValidDateOnly } = require('../utils/time');
 const { deleteFromCloudinary } = require('../config/cloudinary');
@@ -77,13 +77,11 @@ router.get('/', async (req, res) => {
         s.address,
         s.current_cycle_number,
         s.created_at,
-        (
-          SELECT COUNT(*)
-          FROM attendance_sessions a
-          WHERE a.student_id = s.id AND a.tuition_cycle_id IS NULL
-        ) AS current_sessions_count
+        s.updated_at,
+        COUNT(a.id) AS current_sessions_count
       FROM students s
       INNER JOIN users u ON u.id = s.user_id
+      LEFT JOIN attendance_sessions a ON a.student_id = s.id AND a.tuition_cycle_id IS NULL
       WHERE 1 = 1
     `;
     const params = [];
@@ -101,7 +99,7 @@ router.get('/', async (req, res) => {
       params.push(`%${school}%`);
     }
 
-    sql += ' ORDER BY s.grade ASC, s.full_name ASC';
+    sql += ' GROUP BY s.id, u.username ORDER BY s.grade ASC, s.full_name ASC';
 
     const [students] = await pool.query(sql, params);
     if (students.length === 0) {
@@ -109,21 +107,22 @@ router.get('/', async (req, res) => {
     }
 
     const studentIds = students.map((s) => s.id);
-    const [schedules] = await pool.query(
-      `SELECT id, student_id, day_of_week, start_time, end_time
-       FROM student_schedules
-       WHERE student_id IN (?)
-       ORDER BY day_of_week ASC, start_time ASC`,
-      [studentIds]
-    );
-
-    const [mockScores] = await pool.query(
-      `SELECT id, student_id, score, exam_date, note, created_at
-       FROM mock_scores
-       WHERE student_id IN (?)
-       ORDER BY COALESCE(exam_date, '1970-01-01') DESC, id DESC`,
-      [studentIds]
-    );
+    const [[schedules], [mockScores]] = await Promise.all([
+      pool.query(
+        `SELECT id, student_id, day_of_week, start_time, end_time
+         FROM student_schedules
+         WHERE student_id IN (?)
+         ORDER BY day_of_week ASC, start_time ASC`,
+        [studentIds]
+      ),
+      pool.query(
+        `SELECT id, student_id, score, exam_date, note, created_at
+         FROM mock_scores
+         WHERE student_id IN (?)
+         ORDER BY COALESCE(exam_date, '1970-01-01') DESC, id DESC`,
+        [studentIds]
+      )
+    ]);
 
     const scheduleMap = new Map();
     for (const sch of schedules) {
@@ -212,17 +211,19 @@ router.post('/', async (req, res) => {
     );
     const studentId = studentResult.insertId;
 
-    for (const sch of schedules) {
+    if (schedules.length > 0) {
+      const schValues = schedules.map((sch) => [studentId, sch.day_of_week, sch.start_time, sch.end_time]);
       await conn.query(
-        'INSERT INTO student_schedules (student_id, day_of_week, start_time, end_time) VALUES (?, ?, ?, ?)',
-        [studentId, sch.day_of_week, sch.start_time, sch.end_time]
+        'INSERT INTO student_schedules (student_id, day_of_week, start_time, end_time) VALUES ?',
+        [schValues]
       );
     }
 
-    for (const sc of mockScores) {
+    if (mockScores.length > 0) {
+      const scValues = mockScores.map((sc) => [studentId, sc.score, sc.exam_date, sc.note, now]);
       await conn.query(
-        'INSERT INTO mock_scores (student_id, score, exam_date, note, created_at) VALUES (?, ?, ?, ?, ?)',
-        [studentId, sc.score, sc.exam_date, sc.note, now]
+        'INSERT INTO mock_scores (student_id, score, exam_date, note, created_at) VALUES ?',
+        [scValues]
       );
     }
 
@@ -306,24 +307,27 @@ router.put('/:id', async (req, res) => {
     );
 
     await conn.query('DELETE FROM student_schedules WHERE student_id = ?', [studentId]);
-    for (const sch of schedules) {
+    if (schedules.length > 0) {
+      const schValues = schedules.map((sch) => [studentId, sch.day_of_week, sch.start_time, sch.end_time]);
       await conn.query(
-        'INSERT INTO student_schedules (student_id, day_of_week, start_time, end_time) VALUES (?, ?, ?, ?)',
-        [studentId, sch.day_of_week, sch.start_time, sch.end_time]
+        'INSERT INTO student_schedules (student_id, day_of_week, start_time, end_time) VALUES ?',
+        [schValues]
       );
     }
 
     if (mockScores !== null) {
       await conn.query('DELETE FROM mock_scores WHERE student_id = ?', [studentId]);
-      for (const sc of mockScores) {
+      if (mockScores.length > 0) {
+        const scValues = mockScores.map((sc) => [studentId, sc.score, sc.exam_date, sc.note, now]);
         await conn.query(
-          'INSERT INTO mock_scores (student_id, score, exam_date, note, created_at) VALUES (?, ?, ?, ?, ?)',
-          [studentId, sc.score, sc.exam_date, sc.note, now]
+          'INSERT INTO mock_scores (student_id, score, exam_date, note, created_at) VALUES ?',
+          [scValues]
         );
       }
     }
 
     await conn.commit();
+    invalidateAuthUserCache(userId);
     return res.json({ message: 'Cập nhật thông tin học sinh thành công.' });
   } catch (error) {
     await conn.rollback();
@@ -376,20 +380,22 @@ router.delete('/:id', async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy học sinh cần xóa.' });
     }
 
-    const [attImages] = await pool.query(
-      'SELECT image_public_id FROM attendance_sessions WHERE student_id = ? AND image_public_id IS NOT NULL',
-      [studentId]
-    );
-    const [hwImages] = await pool.query(
-      `SELECT hsi.image_public_id
-       FROM homework_submission_images hsi
-       INNER JOIN homework_targets ht ON ht.id = hsi.homework_target_id
-       WHERE ht.student_id = ?`,
-      [studentId]
-    );
+    const [[attImages], [hwImages]] = await Promise.all([
+      pool.query(
+        'SELECT image_public_id FROM attendance_sessions WHERE student_id = ? AND image_public_id IS NOT NULL',
+        [studentId]
+      ),
+      pool.query(
+        `SELECT hsi.image_public_id
+         FROM homework_submission_images hsi
+         INNER JOIN homework_targets ht ON ht.id = hsi.homework_target_id
+         WHERE ht.student_id = ?`,
+        [studentId]
+      )
+    ]);
 
-    // Xoa user se tu dong ON DELETE CASCADE toan bo du lieu phu thuoc cua hoc sinh
     await pool.query('DELETE FROM users WHERE id = ?', [students[0].user_id]);
+    invalidateAuthUserCache(students[0].user_id);
 
     const publicIds = [
       ...attImages.map((r) => r.image_public_id),

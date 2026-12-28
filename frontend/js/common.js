@@ -1,8 +1,11 @@
-// Cac ham dung chung cho xac thuc, goi API, dinh dang gio Viet Nam (UTC+7) va giao dien
+// Cac ham dung chung cho xac thuc, goi API kem ETag, bo dem SWR, Skeleton va dong bo ngam
 (function initAppCommon() {
   const TOKEN_KEY = 'qllt_auth_token';
   const USER_KEY = 'qllt_auth_user';
+  const SWR_STORAGE_PREFIX = 'qllt_swr_v2_';
   const PIN_REGEX = /^\d{6}$/;
+
+  const memoryCache = new Map();
 
   const DAY_NAMES = {
     1: 'Thứ Hai',
@@ -32,9 +35,87 @@
     localStorage.setItem(USER_KEY, JSON.stringify(user));
   }
 
+  function clearUserCaches() {
+    memoryCache.clear();
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith('qllt_swr_')) {
+          sessionStorage.removeItem(k);
+        }
+      }
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('qllt_swr_')) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch (_) {
+      // Bo qua neu trinh duyet chan storage
+    }
+  }
+
   function clearAuthSession() {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
+    clearUserCaches();
+  }
+
+  function buildScopedCacheKey(cacheKey) {
+    const user = getStoredUser();
+    const uid = user && user.id ? user.id : 'anon';
+    return `${SWR_STORAGE_PREFIX}u${uid}_${cacheKey}`;
+  }
+
+  function readSwrCache(cacheKey) {
+    const scopedKey = buildScopedCacheKey(cacheKey);
+    if (memoryCache.has(scopedKey)) {
+      return memoryCache.get(scopedKey);
+    }
+    try {
+      const raw = sessionStorage.getItem(scopedKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.data !== undefined) {
+        memoryCache.set(scopedKey, parsed);
+        return parsed;
+      }
+    } catch (_) {
+      // Bo qua loi doc cache
+    }
+    return null;
+  }
+
+  function writeSwrCache(cacheKey, data, etag = '') {
+    const scopedKey = buildScopedCacheKey(cacheKey);
+    const rawJson = JSON.stringify(data);
+    const entry = { data, rawJson, etag: etag || '' };
+    memoryCache.set(scopedKey, entry);
+    try {
+      sessionStorage.setItem(scopedKey, JSON.stringify(entry));
+    } catch (_) {
+      // Neu vuot dung luong sessionStorage thi giu trong RAM
+    }
+    return entry;
+  }
+
+  function invalidateSwrCache(keyPrefix = '') {
+    const basePrefix = buildScopedCacheKey(keyPrefix);
+    for (const k of Array.from(memoryCache.keys())) {
+      if (k.startsWith(basePrefix)) {
+        memoryCache.delete(k);
+      }
+    }
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith(basePrefix)) {
+          sessionStorage.removeItem(k);
+        }
+      }
+    } catch (_) {
+      // Bo qua
+    }
   }
 
   function isValidPin(pin) {
@@ -78,16 +159,19 @@
       if (item.parentNode) {
         item.parentNode.removeChild(item);
       }
-    }, 3800);
+    }, 3600);
   }
 
-  async function apiRequest(endpoint, options = {}) {
+  async function apiRequestRaw(endpoint, options = {}) {
     const url = `${window.APP_CONFIG.API_BASE_URL}${endpoint}`;
     const token = getAuthToken();
 
     const headers = { ...(options.headers || {}) };
     if (token) {
       headers.Authorization = `Bearer ${token}`;
+    }
+    if (options.ifNoneMatch) {
+      headers['If-None-Match'] = options.ifNoneMatch;
     }
 
     const fetchOptions = {
@@ -111,6 +195,14 @@
       throw new Error('Không thể kết nối tới máy chủ. Vui lòng kiểm tra mạng hoặc cấu hình API.');
     }
 
+    if (response.status === 304) {
+      return {
+        notModified: true,
+        etag: response.headers.get('etag') || options.ifNoneMatch || '',
+        data: null
+      };
+    }
+
     let data = {};
     const contentType = response.headers.get('content-type') || '';
     if (contentType.includes('application/json')) {
@@ -124,10 +216,165 @@
     }
 
     if (!response.ok) {
-      throw new Error(data.message || `Yêu cầu thất bại (Mã ${response.status}).`);
+      const err = new Error(data.message || `Yêu cầu thất bại (Mã ${response.status}).`);
+      err.status = response.status;
+      throw err;
     }
 
-    return data;
+    return {
+      notModified: false,
+      etag: response.headers.get('etag') || '',
+      data
+    };
+  }
+
+  async function apiRequest(endpoint, options = {}) {
+    const res = await apiRequestRaw(endpoint, options);
+    return res.data;
+  }
+
+  /**
+   * Chien luoc Stale-While-Revalidate (SWR) ket hop ETag 304:
+   * - Neu da co cache theo user ID: hien thi tuc thi (0ms), sau do ngam kiem tra server.
+   * - Neu lan dau chua co cache: goi onFirstLoadSkeleton() de hien khung cho toi gian.
+   * - Chi cap nhat DOM khi du lieu JSON thuc su thay doi, tranh chop trang man hinh.
+   */
+  async function swrFetch({ cacheKey, endpoint, onData, onFirstLoadSkeleton, background = false }) {
+    const cached = readSwrCache(cacheKey);
+
+    if (!background) {
+      if (cached) {
+        onData(cached.data, { fromCache: true });
+      } else if (typeof onFirstLoadSkeleton === 'function') {
+        onFirstLoadSkeleton();
+      }
+    }
+
+    const res = await apiRequestRaw(endpoint, {
+      method: 'GET',
+      ifNoneMatch: cached && cached.etag ? cached.etag : ''
+    });
+
+    if (res.notModified && cached) {
+      return cached.data;
+    }
+
+    const freshJson = JSON.stringify(res.data);
+    const hasChanged = !cached || cached.rawJson !== freshJson;
+    writeSwrCache(cacheKey, res.data, res.etag);
+
+    if (hasChanged || (!cached && background)) {
+      onData(res.data, { fromCache: false });
+    }
+
+    return res.data;
+  }
+
+  function renderSkeletonBarsHtml(count = 4) {
+    const bars = [];
+    for (let i = 0; i < count; i += 1) {
+      bars.push('<div class="skeleton-bar"></div>');
+    }
+    return `<div class="skeleton-stack" aria-busy="true">${bars.join('')}</div>`;
+  }
+
+  function renderSkeletonCardsHtml(count = 2) {
+    const cards = [];
+    for (let i = 0; i < count; i += 1) {
+      cards.push(`
+        <div class="skeleton-card" aria-busy="true">
+          <div class="skeleton-line"></div>
+          <div class="skeleton-line skeleton-line-short"></div>
+        </div>
+      `);
+    }
+    return `<div class="skeleton-stack">${cards.join('')}</div>`;
+  }
+
+  /**
+   * Bo dieu khien tu dong dong bo ngam:
+   * - Polling nhe /sync/version (ho tro ETag 304) khi tab dang hien thi.
+   * - Tu dong kiem tra ngay khi quay lai tab / mo lai ung dung tu nen dien thoai (visibilitychange & focus).
+   */
+  function startAutoSync({ onScopesChanged, intervalMs = 12000 }) {
+    let lastScopes = null;
+    let versionEtag = '';
+    let isChecking = false;
+    let lastCheckAt = 0;
+
+    async function checkVersion(forceCheck = false) {
+      if (!getAuthToken() || isChecking) return;
+      if (!forceCheck && document.visibilityState === 'hidden') return;
+
+      const now = Date.now();
+      if (!forceCheck && now - lastCheckAt < 1800) return;
+
+      isChecking = true;
+      lastCheckAt = now;
+      try {
+        const res = await apiRequestRaw('/sync/version', {
+          method: 'GET',
+          ifNoneMatch: versionEtag
+        });
+
+        if (res.notModified) {
+          return;
+        }
+
+        versionEtag = res.etag || '';
+        const nextScopes = (res.data && res.data.scopes) || {};
+
+        if (!lastScopes) {
+          lastScopes = { ...nextScopes };
+          return;
+        }
+
+        const changed = [];
+        for (const key of Object.keys(nextScopes)) {
+          if (nextScopes[key] !== lastScopes[key]) {
+            changed.push(key);
+          }
+        }
+        lastScopes = { ...nextScopes };
+
+        if (changed.length > 0 && typeof onScopesChanged === 'function') {
+          await onScopesChanged(changed);
+        }
+      } catch (_) {
+        // Khong hien thong bao loi khi kiem tra ngam de tranh lam phien nguoi dung
+      } finally {
+        isChecking = false;
+      }
+    }
+
+    // Khoi tao moc phien ban ban dau
+    checkVersion(true);
+
+    const timerId = setInterval(() => {
+      checkVersion(false);
+    }, intervalMs);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        checkVersion(true);
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      if (Date.now() - lastCheckAt > 2000) {
+        checkVersion(true);
+      }
+    });
+
+    return {
+      refreshBaseline: () => {
+        versionEtag = '';
+        lastScopes = null;
+        return checkVersion(true);
+      },
+      triggerNow: () => checkVersion(true),
+      stop: () => clearInterval(timerId)
+    };
   }
 
   // Dinh dang ngay gio theo mui gio Asia/Ho_Chi_Minh (UTC+7)
@@ -193,7 +440,6 @@
     return `req_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   }
 
-  // Lightbox xem phong to anh minh chung / de bai / bai lam
   function openImageLightbox(imageUrl, captionText = 'Xem ảnh phóng to') {
     const modal = document.getElementById('imageLightbox');
     const imgEl = document.getElementById('lightboxImage');
@@ -213,7 +459,6 @@
     if (imgEl) imgEl.src = '';
   }
 
-  // Hop thoai xac nhan thao tac quan trong (xoa hoc sinh, xoa tai lieu, thu hoc phi...)
   let pendingConfirmAction = null;
 
   function openConfirmDialog({ title, message, confirmText = 'Xác nhận', danger = false, onConfirm }) {
@@ -245,7 +490,6 @@
   }
 
   function bindGlobalModals() {
-    // Tu dong khoa cuon trang nen va dua cuon hop thoai ve dau moi khi mo modal
     const modalNodes = document.querySelectorAll('.modal-backdrop, .lightbox-backdrop');
     if (typeof MutationObserver !== 'undefined') {
       const observer = new MutationObserver((mutations) => {
@@ -291,7 +535,6 @@
       });
     }
 
-    // Ho tro doi mat ma 6 so dung chung cho ca Admin va Hoc sinh
     const openPinBtn = document.getElementById('openChangePinBtn');
     const closePinBtn = document.getElementById('closeChangePinBtn');
     const cancelPinBtn = document.getElementById('cancelChangePinBtn');
@@ -382,6 +625,13 @@
     getStoredUser,
     saveAuthSession,
     clearAuthSession,
+    readSwrCache,
+    writeSwrCache,
+    invalidateSwrCache,
+    swrFetch,
+    renderSkeletonBarsHtml,
+    renderSkeletonCardsHtml,
+    startAutoSync,
     isValidPin,
     sanitizeNumericPinInput,
     escapeHtml,

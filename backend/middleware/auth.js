@@ -1,6 +1,17 @@
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
 
+const authUserCache = new Map();
+const AUTH_CACHE_TTL_MS = 3000;
+
+function invalidateAuthUserCache(userId = null) {
+  if (userId) {
+    authUserCache.delete(Number(userId));
+  } else {
+    authUserCache.clear();
+  }
+}
+
 function getJwtSecret() {
   const secret = process.env.JWT_SECRET;
   if (!secret || secret.trim() === '') {
@@ -38,38 +49,56 @@ async function authenticate(req, res, next) {
 
     const token = authHeader.slice(7).trim();
     const decoded = jwt.verify(token, getJwtSecret());
+    const userId = Number(decoded.userId);
 
-    const [users] = await pool.query(
-      'SELECT id, username, role FROM users WHERE id = ? LIMIT 1',
-      [decoded.userId]
+    const nowMs = Date.now();
+    const cached = authUserCache.get(userId);
+    if (cached && nowMs < cached.expiresAt) {
+      req.user = { ...cached.user };
+      return next();
+    }
+
+    // Gop truy van users va students bang 1 cau LEFT JOIN duy nhat de giam 50% do tre DB
+    const [rows] = await pool.query(
+      `SELECT
+         u.id,
+         u.username,
+         u.role,
+         s.id AS student_id,
+         s.full_name AS student_name,
+         s.grade AS student_grade
+       FROM users u
+       LEFT JOIN students s ON s.user_id = u.id
+       WHERE u.id = ?
+       LIMIT 1`,
+      [userId]
     );
 
-    if (users.length === 0) {
+    if (rows.length === 0) {
+      authUserCache.delete(userId);
       return res.status(401).json({ message: 'Tài khoản không còn tồn tại trên hệ thống.' });
     }
 
-    const user = users[0];
-    req.user = {
-      id: user.id,
-      username: user.username,
-      role: user.role,
-      studentId: null,
-      studentGrade: null
-    };
-
-    if (user.role === 'student') {
-      const [students] = await pool.query(
-        'SELECT id, full_name, grade FROM students WHERE user_id = ? LIMIT 1',
-        [user.id]
-      );
-      if (students.length === 0) {
-        return res.status(403).json({ message: 'Hồ sơ học sinh chưa được liên kết hợp lệ.' });
-      }
-      req.user.studentId = students[0].id;
-      req.user.studentName = students[0].full_name;
-      req.user.studentGrade = students[0].grade;
+    const row = rows[0];
+    if (row.role === 'student' && !row.student_id) {
+      return res.status(403).json({ message: 'Hồ sơ học sinh chưa được liên kết hợp lệ.' });
     }
 
+    const userObj = {
+      id: row.id,
+      username: row.username,
+      role: row.role,
+      studentId: row.role === 'student' ? row.student_id : null,
+      studentName: row.role === 'student' ? row.student_name : null,
+      studentGrade: row.role === 'student' ? Number(row.student_grade) : null
+    };
+
+    authUserCache.set(userId, {
+      user: userObj,
+      expiresAt: nowMs + AUTH_CACHE_TTL_MS
+    });
+
+    req.user = { ...userObj };
     next();
   } catch (err) {
     return res.status(401).json({ message: 'Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.' });
@@ -94,6 +123,7 @@ module.exports = {
   signAuthToken,
   signDownloadToken,
   verifyDownloadToken,
+  invalidateAuthUserCache,
   authenticate,
   requireAdmin,
   requireStudent

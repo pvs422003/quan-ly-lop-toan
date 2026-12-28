@@ -14,14 +14,6 @@ const { getVietnamNow } = require('../utils/time');
 const router = express.Router();
 const VALID_GRADES = new Set([6, 7, 8, 9]);
 
-async function getAllowCrossGradeMaterials() {
-  const [rows] = await pool.query(
-    "SELECT setting_value FROM app_settings WHERE setting_key = 'allow_cross_grade_materials' LIMIT 1"
-  );
-  if (rows.length === 0) return true;
-  return rows[0].setting_value === '1';
-}
-
 function buildDownloadFilename(note, originalName, fileExt) {
   const ext = fileExt.startsWith('.') ? fileExt.toLowerCase() : `.${fileExt.toLowerCase()}`;
   let base = String(note || originalName || 'tai_lieu_toan')
@@ -35,7 +27,6 @@ function buildDownloadFilename(note, originalName, fileExt) {
   }
   const utf8Filename = `${base}${ext}`;
 
-  // Chuoi ASCII du phong cho trinh duyet cu
   const asciiBase = base
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -49,53 +40,22 @@ function buildDownloadFilename(note, originalName, fileExt) {
   return { utf8Filename, asciiFallback };
 }
 
-router.get('/settings', authenticate, async (req, res) => {
-  try {
-    const allowCrossGradeMaterials = await getAllowCrossGradeMaterials();
-    return res.json({ allowCrossGradeMaterials });
-  } catch (error) {
-    console.error('Loi doc cai dat tai lieu:', error);
-    return res.status(500).json({ message: 'Không thể tải cài đặt kho tài liệu.' });
-  }
-});
-
-router.put('/settings', authenticate, requireAdmin, async (req, res) => {
-  try {
-    const allow = Boolean(req.body.allowCrossGradeMaterials);
-    const now = getVietnamNow();
-    await pool.query(
-      `INSERT INTO app_settings (setting_key, setting_value, updated_at)
-       VALUES ('allow_cross_grade_materials', ?, ?)
-       ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = VALUES(updated_at)`,
-      [allow ? '1' : '0', now]
-    );
-    return res.json({
-      message: allow
-        ? 'Đã cho phép học sinh chuyển xem tài liệu cả 4 khối (Lớp 6 - Lớp 9).'
-        : 'Đã giới hạn học sinh chỉ xem tài liệu đúng khối lớp của mình.',
-      allowCrossGradeMaterials: allow
-    });
-  } catch (error) {
-    console.error('Loi cap nhat cai dat tai lieu:', error);
-    return res.status(500).json({ message: 'Lỗi máy chủ khi lưu cài đặt kho tài liệu.' });
-  }
-});
-
-// Lay danh sach tai lieu theo muc Lop 6, 7, 8, 9 kem tim kiem theo ghi chu
+// Danh sach tai lieu nhe: chi SELECT cac cot tieu de can thiet, khong tra file_url trong danh sach
+// Hoc sinh bat buoc bi khoa dung khoi lop cua minh (neu yeu cau lop khac -> 403 Forbidden)
 router.get('/', authenticate, async (req, res) => {
   try {
-    const allowCrossGrade = await getAllowCrossGradeMaterials();
-    let requestedGrade = req.query.grade ? Number(req.query.grade) : null;
+    const hasGradeParam = req.query.grade !== undefined && String(req.query.grade).trim() !== '';
+    let requestedGrade = hasGradeParam ? Number(req.query.grade) : null;
     const search = String(req.query.search || '').trim();
 
     if (req.user.role === 'student') {
-      if (!requestedGrade) {
-        requestedGrade = req.user.studentGrade;
-      } else if (!allowCrossGrade && requestedGrade !== req.user.studentGrade) {
+      const studentGrade = Number(req.user.studentGrade);
+      if (hasGradeParam && requestedGrade !== studentGrade) {
         return res.status(403).json({
-          message: `Giáo viên hiện chỉ mở quyền xem tài liệu Lớp ${req.user.studentGrade} cho tài khoản của bạn.`
+          message: `Bạn không có quyền truy cập tài liệu ngoài khối Lớp ${studentGrade}.`
         });
       }
+      requestedGrade = studentGrade;
     }
 
     let sql = `
@@ -103,12 +63,9 @@ router.get('/', authenticate, async (req, res) => {
         id,
         grade,
         note,
-        original_filename,
         file_ext,
         file_type,
-        mime_type,
         file_size,
-        file_url,
         created_at,
         updated_at
       FROM materials
@@ -129,17 +86,59 @@ router.get('/', authenticate, async (req, res) => {
     sql += ' ORDER BY created_at DESC, id DESC';
 
     const [materials] = await pool.query(sql, params);
-    return res.json({
-      allowCrossGradeMaterials: allowCrossGrade,
-      materials
-    });
+    return res.json({ materials });
   } catch (error) {
     console.error('Loi lay kho tai lieu:', error);
     return res.status(500).json({ message: 'Không thể tải danh sách tài liệu học tập.' });
   }
 });
 
-// 3.6. Tai len tai lieu hinh anh (<= 5MB) hoac Word .doc/.docx (<= 15MB)
+// Chi tiet 1 tai lieu (nap luoi khi nguoi dung bam mo xo xuong hoac xem truoc anh)
+router.get('/:id', authenticate, async (req, res) => {
+  try {
+    const materialId = Number(req.params.id);
+    if (!Number.isInteger(materialId) || materialId <= 0) {
+      return res.status(400).json({ message: 'Mã tài liệu không hợp lệ.' });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT
+         id,
+         grade,
+         note,
+         original_filename,
+         file_ext,
+         file_type,
+         mime_type,
+         file_size,
+         file_url,
+         created_at,
+         updated_at
+       FROM materials
+       WHERE id = ?
+       LIMIT 1`,
+      [materialId]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy tài liệu.' });
+    }
+
+    const material = rows[0];
+    if (req.user.role === 'student' && Number(material.grade) !== Number(req.user.studentGrade)) {
+      return res.status(403).json({
+        message: 'Bạn không có quyền xem tài liệu của khối lớp khác.'
+      });
+    }
+
+    return res.json({ material });
+  } catch (error) {
+    console.error('Loi lay chi tiet tai lieu:', error);
+    return res.status(500).json({ message: 'Không thể tải chi tiết tài liệu.' });
+  }
+});
+
+// Tai len tai lieu hinh anh (<= 5MB) hoac Word .doc/.docx (<= 15MB)
 router.post('/', authenticate, requireAdmin, ...uploadMaterialFile, async (req, res) => {
   try {
     const grade = Number(req.body.grade);
@@ -258,7 +257,7 @@ router.delete('/:id', authenticate, requireAdmin, async (req, res) => {
   }
 });
 
-// Tao duong dan tai tep ngan han (dam bao phan quyen va giu dung duoi file tren ca PC va Mobile)
+// Tao duong dan tai tep ngan han (bat buoc kiem tra dung khoi lop 403 doi voi hoc sinh)
 router.post('/:id/download-link', authenticate, async (req, res) => {
   try {
     const materialId = Number(req.params.id);
@@ -267,18 +266,17 @@ router.post('/:id/download-link', authenticate, async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy tài liệu.' });
     }
 
-    if (req.user.role === 'student') {
-      const allowCrossGrade = await getAllowCrossGradeMaterials();
-      if (!allowCrossGrade && rows[0].grade !== req.user.studentGrade) {
-        return res.status(403).json({
-          message: 'Bạn không có quyền tải tài liệu của khối lớp khác.'
-        });
-      }
+    if (req.user.role === 'student' && Number(rows[0].grade) !== Number(req.user.studentGrade)) {
+      return res.status(403).json({
+        message: 'Bạn không có quyền tải tài liệu của khối lớp khác.'
+      });
     }
 
     const dlToken = signDownloadToken({
       materialId,
-      userId: req.user.id
+      userId: req.user.id,
+      role: req.user.role,
+      studentGrade: req.user.studentGrade
     });
 
     return res.json({
@@ -310,7 +308,7 @@ router.get('/:id/download', async (req, res) => {
     }
 
     const [rows] = await pool.query(
-      'SELECT id, note, original_filename, file_ext, mime_type, file_url FROM materials WHERE id = ? LIMIT 1',
+      'SELECT id, grade, note, original_filename, file_ext, mime_type, file_url FROM materials WHERE id = ? LIMIT 1',
       [materialId]
     );
     if (rows.length === 0) {
@@ -318,6 +316,10 @@ router.get('/:id/download', async (req, res) => {
     }
 
     const mat = rows[0];
+    if (decoded.role === 'student' && Number(mat.grade) !== Number(decoded.studentGrade)) {
+      return res.status(403).send('Bạn không có quyền tải tài liệu của khối lớp khác.');
+    }
+
     const targetUrl = mat.file_url.startsWith('/')
       ? `http://127.0.0.1:${process.env.PORT || 3000}${mat.file_url}`
       : mat.file_url;

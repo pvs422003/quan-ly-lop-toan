@@ -1,13 +1,6 @@
 -- Luoc do CSDL Quan ly lop hoc them mon Toan (Lop 6 - Lop 9)
--- Tuong thich Aiven MySQL (moi bang deu co PRIMARY KEY tuong minh)
+-- Tuong thich MySQL 8 / TiDB Cloud (moi bang deu co PRIMARY KEY va INDEX toi uu truy van)
 -- Tat ca cot DATETIME duoc luu theo mui gio Viet Nam: Asia/Ho_Chi_Minh (UTC+7)
-
-CREATE TABLE IF NOT EXISTS app_settings (
-  setting_key VARCHAR(64) NOT NULL,
-  setting_value VARCHAR(255) NOT NULL,
-  updated_at DATETIME NOT NULL,
-  PRIMARY KEY (setting_key)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS users (
   id INT NOT NULL AUTO_INCREMENT,
@@ -35,6 +28,7 @@ CREATE TABLE IF NOT EXISTS students (
   PRIMARY KEY (id),
   UNIQUE KEY uq_students_user_id (user_id),
   KEY idx_students_grade (grade),
+  KEY idx_students_grade_name (grade, full_name),
   CONSTRAINT fk_students_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -47,6 +41,7 @@ CREATE TABLE IF NOT EXISTS student_schedules (
   PRIMARY KEY (id),
   KEY idx_schedules_student (student_id),
   KEY idx_schedules_day (day_of_week),
+  KEY idx_schedules_day_start (day_of_week, start_time),
   CONSTRAINT fk_schedules_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -59,6 +54,7 @@ CREATE TABLE IF NOT EXISTS mock_scores (
   created_at DATETIME NOT NULL,
   PRIMARY KEY (id),
   KEY idx_mock_scores_student (student_id),
+  KEY idx_mock_scores_student_date (student_id, exam_date),
   CONSTRAINT fk_mock_scores_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -72,6 +68,7 @@ CREATE TABLE IF NOT EXISTS tuition_cycles (
   note VARCHAR(255) NOT NULL DEFAULT '',
   PRIMARY KEY (id),
   KEY idx_cycles_student (student_id),
+  KEY idx_cycles_student_num (student_id, cycle_number),
   CONSTRAINT fk_cycles_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -92,7 +89,9 @@ CREATE TABLE IF NOT EXISTS attendance_sessions (
   PRIMARY KEY (id),
   UNIQUE KEY uq_attendance_request_id (client_request_id),
   KEY idx_attendance_student_cycle (student_id, tuition_cycle_id),
+  KEY idx_attendance_student_cycle_at (student_id, tuition_cycle_id, attended_at),
   KEY idx_attendance_date (session_date),
+  KEY idx_attendance_updated (updated_at),
   CONSTRAINT fk_attendance_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE,
   CONSTRAINT fk_attendance_cycle FOREIGN KEY (tuition_cycle_id) REFERENCES tuition_cycles (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -109,7 +108,9 @@ CREATE TABLE IF NOT EXISTS homeworks (
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   PRIMARY KEY (id),
-  KEY idx_homeworks_due (due_at)
+  KEY idx_homeworks_due (due_at),
+  KEY idx_homeworks_created (created_at),
+  KEY idx_homeworks_grade (target_grade)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS homework_targets (
@@ -124,6 +125,8 @@ CREATE TABLE IF NOT EXISTS homework_targets (
   UNIQUE KEY uq_homework_student (homework_id, student_id),
   KEY idx_hw_targets_student (student_id),
   KEY idx_hw_targets_status (status),
+  KEY idx_hw_targets_student_status (student_id, status),
+  KEY idx_hw_targets_submitted (submitted_at),
   CONSTRAINT fk_hw_targets_homework FOREIGN KEY (homework_id) REFERENCES homeworks (id) ON DELETE CASCADE,
   CONSTRAINT fk_hw_targets_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -154,5 +157,6 @@ CREATE TABLE IF NOT EXISTS materials (
   created_at DATETIME NOT NULL,
   updated_at DATETIME NOT NULL,
   PRIMARY KEY (id),
-  KEY idx_materials_grade (grade)
+  KEY idx_materials_grade (grade),
+  KEY idx_materials_grade_created (grade, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

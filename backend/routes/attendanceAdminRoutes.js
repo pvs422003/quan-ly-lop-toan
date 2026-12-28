@@ -13,7 +13,7 @@ const VALID_SESSION_TYPES = new Set(['regular', 'extra', 'makeup']);
 function getIsoDayOfWeek(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
-  const jsDay = dt.getUTCDay(); // 0 = Chu Nhat, 1 = Thu Hai ... 6 = Thu Bay
+  const jsDay = dt.getUTCDay();
   return jsDay === 0 ? 7 : jsDay;
 }
 
@@ -42,7 +42,7 @@ function getSessionTypeLabel(type) {
   return 'Theo lịch';
 }
 
-// 3.2. Khong gian lich day truc quan (theo Tuan / Thang)
+// Khong gian lich day truc quan: chay song song 2 truy van va chi SELECT cot nhe (khong tra image_url/note tren luoi lich)
 router.get('/calendar', async (req, res) => {
   try {
     const startDate = String(req.query.startDate || '').trim();
@@ -54,39 +54,37 @@ router.get('/calendar', async (req, res) => {
 
     const dates = enumerateDates(startDate, endDate);
 
-    const [schedules] = await pool.query(
-      `SELECT
-         sch.id AS schedule_id,
-         sch.student_id,
-         sch.day_of_week,
-         sch.start_time,
-         sch.end_time,
-         s.full_name,
-         s.grade
-       FROM student_schedules sch
-       INNER JOIN students s ON s.id = sch.student_id
-       ORDER BY sch.start_time ASC, s.full_name ASC`
-    );
-
-    const [sessions] = await pool.query(
-      `SELECT
-         a.id,
-         a.student_id,
-         a.tuition_cycle_id,
-         a.attended_at,
-         a.session_date,
-         a.schedule_slot,
-         a.session_type,
-         a.image_url,
-         a.note,
-         s.full_name,
-         s.grade
-       FROM attendance_sessions a
-       INNER JOIN students s ON s.id = a.student_id
-       WHERE a.session_date BETWEEN ? AND ?
-       ORDER BY a.attended_at ASC`,
-      [startDate, endDate]
-    );
+    const [[schedules], [sessions]] = await Promise.all([
+      pool.query(
+        `SELECT
+           sch.id AS schedule_id,
+           sch.student_id,
+           sch.day_of_week,
+           sch.start_time,
+           sch.end_time,
+           s.full_name,
+           s.grade
+         FROM student_schedules sch
+         INNER JOIN students s ON s.id = sch.student_id
+         ORDER BY sch.start_time ASC, s.full_name ASC`
+      ),
+      pool.query(
+        `SELECT
+           a.id,
+           a.student_id,
+           a.attended_at,
+           a.session_date,
+           a.schedule_slot,
+           a.session_type,
+           s.full_name,
+           s.grade
+         FROM attendance_sessions a
+         INNER JOIN students s ON s.id = a.student_id
+         WHERE a.session_date BETWEEN ? AND ?
+         ORDER BY a.attended_at ASC`,
+        [startDate, endDate]
+      )
+    ]);
 
     const usedSessionIds = new Set();
     const items = [];
@@ -126,11 +124,10 @@ router.get('/calendar', async (req, res) => {
           session_type: matchedSession ? matchedSession.session_type || 'regular' : 'regular',
           is_extra: false,
           status: matchedSession ? 'attended' : 'unattended',
-          attendance: matchedSession || null
+          attendance_id: matchedSession ? matchedSession.id : null
         });
       }
 
-      // Cac buoi Tang cuong / Day bu / ngoai lich co dinh trong ngay
       const extraSessions = sessions.filter(
         (sess) => sess.session_date === dateStr && !usedSessionIds.has(sess.id)
       );
@@ -151,7 +148,7 @@ router.get('/calendar', async (req, res) => {
           session_type: sType,
           is_extra: true,
           status: 'attended',
-          attendance: extra
+          attendance_id: extra.id
         });
       }
     }
@@ -163,7 +160,28 @@ router.get('/calendar', async (req, res) => {
   }
 });
 
-// 3.3. Diem danh buoi hoc bang anh minh chung (tu dong lay khung gio tu lich hoc HS, ho tro Tang cuong / Day bu)
+// Lay chi tiet 1 buoi diem danh (nap luoi image_url va note khi giao vien bam vao ca da diem danh tren lich)
+router.get('/attendance/:id', async (req, res) => {
+  try {
+    const sessionId = Number(req.params.id);
+    const [rows] = await pool.query(
+      `SELECT id, student_id, tuition_cycle_id, attended_at, session_date, schedule_slot, session_type, image_url, note
+       FROM attendance_sessions
+       WHERE id = ?
+       LIMIT 1`,
+      [sessionId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy bản ghi điểm danh.' });
+    }
+    return res.json({ session: rows[0] });
+  } catch (error) {
+    console.error('Loi tai chi tiet buoi diem danh:', error);
+    return res.status(500).json({ message: 'Không thể tải chi tiết buổi điểm danh.' });
+  }
+});
+
+// Diem danh buoi hoc bang anh minh chung (tu dong lay khung gio tu lich hoc HS, ho tro Tang cuong / Day bu)
 router.post('/attendance', uploadSingleImage, async (req, res) => {
   try {
     const studentId = Number(req.body.student_id);
@@ -188,7 +206,6 @@ router.post('/attendance', uploadSingleImage, async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy học sinh.' });
     }
 
-    // Chong ghi trung do bam dup nut luu
     if (clientRequestId) {
       const [dupReq] = await pool.query(
         'SELECT id FROM attendance_sessions WHERE client_request_id = ? LIMIT 1',
@@ -213,7 +230,6 @@ router.post('/attendance', uploadSingleImage, async (req, res) => {
 
     const sessionDate = attendedAt.slice(0, 10);
 
-    // Tu dong lay khung gio va gio bat dau tu lich hoc cua hoc sinh neu chua truyen thu cong
     const [studentSchedules] = await pool.query(
       'SELECT day_of_week, start_time, end_time FROM student_schedules WHERE student_id = ? ORDER BY day_of_week ASC, start_time ASC',
       [studentId]
@@ -235,7 +251,6 @@ router.post('/attendance', uploadSingleImage, async (req, res) => {
       }
     }
 
-    // Chong bam dup lien tiep trong 10 giay cung 1 hoc sinh (tru truong hop co client_request_id rieng biet)
     if (!clientRequestId) {
       const [recentSessions] = await pool.query(
         `SELECT id FROM attendance_sessions
@@ -301,7 +316,6 @@ router.post('/attendance', uploadSingleImage, async (req, res) => {
   }
 });
 
-// Sua thoi gian, loai buoi (Theo lich / Tang cuong / Day bu), ghi chu, thay anh hoac xoa anh minh chung
 router.put('/attendance/:id', uploadSingleImage, async (req, res) => {
   try {
     const sessionId = Number(req.params.id);
@@ -396,7 +410,7 @@ router.delete('/attendance/:id', async (req, res) => {
   }
 });
 
-// 3.4. Thong ke buoi hoc va theo doi chu ky 12 buoi (thu hoc phi)
+// Thong ke buoi hoc va theo doi chu ky 12 buoi (thu hoc phi)
 router.get('/tuition-stats', async (req, res) => {
   try {
     const filter = String(req.query.filter || 'all').trim();
@@ -453,31 +467,32 @@ router.get('/tuition-stats', async (req, res) => {
 router.get('/tuition-stats/:studentId', async (req, res) => {
   try {
     const studentId = Number(req.params.studentId);
-    const [students] = await pool.query(
-      `SELECT id, full_name, grade, school, student_phone, parent_phone, address, current_cycle_number
-       FROM students WHERE id = ? LIMIT 1`,
-      [studentId]
-    );
+
+    const [[students], [currentSessions], [cycles]] = await Promise.all([
+      pool.query(
+        `SELECT id, full_name, grade, school, student_phone, parent_phone, address, current_cycle_number
+         FROM students WHERE id = ? LIMIT 1`,
+        [studentId]
+      ),
+      pool.query(
+        `SELECT id, attended_at, session_date, schedule_slot, session_type, image_url, note
+         FROM attendance_sessions
+         WHERE student_id = ? AND tuition_cycle_id IS NULL
+         ORDER BY attended_at DESC, id DESC`,
+        [studentId]
+      ),
+      pool.query(
+        `SELECT id, cycle_number, sessions_count, started_at, closed_at, note
+         FROM tuition_cycles
+         WHERE student_id = ?
+         ORDER BY cycle_number DESC, id DESC`,
+        [studentId]
+      )
+    ]);
 
     if (students.length === 0) {
       return res.status(404).json({ message: 'Không tìm thấy học sinh.' });
     }
-
-    const [currentSessions] = await pool.query(
-      `SELECT id, attended_at, session_date, schedule_slot, session_type, image_url, note
-       FROM attendance_sessions
-       WHERE student_id = ? AND tuition_cycle_id IS NULL
-       ORDER BY attended_at DESC, id DESC`,
-      [studentId]
-    );
-
-    const [cycles] = await pool.query(
-      `SELECT id, cycle_number, sessions_count, started_at, closed_at, note
-       FROM tuition_cycles
-       WHERE student_id = ?
-       ORDER BY cycle_number DESC, id DESC`,
-      [studentId]
-    );
 
     let archivedSessions = [];
     if (cycles.length > 0) {
@@ -517,7 +532,6 @@ router.get('/tuition-stats/:studentId', async (req, res) => {
   }
 });
 
-// Xac nhan da thu hoc phi - Dong chu ky hien tai va bat dau chu ky moi (0/12)
 router.post('/tuition-stats/:studentId/close-cycle', async (req, res) => {
   const conn = await pool.getConnection();
   try {

@@ -31,18 +31,19 @@ function parseStudentIds(raw) {
     .filter((n) => Number.isInteger(n) && n > 0);
 }
 
+// Danh sach BTVN nhe: chi SELECT cac cot thong ke va tieu de, khong tra description hoac attachment_url
 router.get('/', async (req, res) => {
   try {
     const [rows] = await pool.query(
       `SELECT
          h.id,
          h.title,
-         h.description,
          h.due_at,
          h.target_type,
          h.target_grade,
-         h.attachment_url,
+         (h.attachment_url IS NOT NULL) AS has_attachment,
          h.created_at,
+         h.updated_at,
          COUNT(ht.id) AS total_assigned,
          SUM(CASE WHEN ht.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
          SUM(CASE WHEN ht.status = 'submitted' THEN 1 ELSE 0 END) AS submitted_count,
@@ -56,6 +57,7 @@ router.get('/', async (req, res) => {
     return res.json({
       homeworks: rows.map((r) => ({
         ...r,
+        has_attachment: Boolean(r.has_attachment),
         total_assigned: Number(r.total_assigned || 0),
         pending_count: Number(r.pending_count || 0),
         submitted_count: Number(r.submitted_count || 0),
@@ -68,7 +70,191 @@ router.get('/', async (req, res) => {
   }
 });
 
-// 3.5. Giao BTVN moi (han nop tinh theo mui gio Viet Nam UTC+7)
+// Danh sach bai nop nhe cua hoc sinh (chi dem so luong anh, nap luoi danh sach anh khi giao vien bam mo)
+router.get('/submissions', async (req, res) => {
+  try {
+    const homeworkId = req.query.homework_id ? Number(req.query.homework_id) : null;
+    const grade = req.query.grade ? Number(req.query.grade) : null;
+    const studentId = req.query.student_id ? Number(req.query.student_id) : null;
+    const status = String(req.query.status || '').trim();
+
+    let sql = `
+      SELECT
+        ht.id AS target_id,
+        ht.homework_id,
+        ht.student_id,
+        ht.status,
+        ht.submitted_at,
+        ht.teacher_comment,
+        ht.reviewed_at,
+        h.title AS homework_title,
+        h.due_at,
+        s.full_name AS student_name,
+        s.grade AS student_grade,
+        COUNT(hsi.id) AS image_count
+      FROM homework_targets ht
+      INNER JOIN homeworks h ON h.id = ht.homework_id
+      INNER JOIN students s ON s.id = ht.student_id
+      LEFT JOIN homework_submission_images hsi ON hsi.homework_target_id = ht.id
+      WHERE 1 = 1
+    `;
+    const params = [];
+
+    if (homeworkId) {
+      sql += ' AND ht.homework_id = ?';
+      params.push(homeworkId);
+    }
+    if (grade && VALID_GRADES.has(grade)) {
+      sql += ' AND s.grade = ?';
+      params.push(grade);
+    }
+    if (studentId) {
+      sql += ' AND ht.student_id = ?';
+      params.push(studentId);
+    }
+    if (['pending', 'submitted', 'reviewed'].includes(status)) {
+      sql += ' AND ht.status = ?';
+      params.push(status);
+    }
+
+    sql += `
+      GROUP BY ht.id, h.title, h.due_at, s.full_name, s.grade
+      ORDER BY
+        CASE ht.status
+          WHEN 'submitted' THEN 1
+          WHEN 'pending' THEN 2
+          WHEN 'reviewed' THEN 3
+        END ASC,
+        COALESCE(ht.submitted_at, h.due_at) DESC,
+        ht.id DESC
+    `;
+
+    const [rows] = await pool.query(sql, params);
+    const submissions = rows.map((r) => ({
+      ...r,
+      image_count: Number(r.image_count || 0)
+    }));
+
+    return res.json({ submissions });
+  } catch (error) {
+    console.error('Loi tai danh sach bai nop:', error);
+    return res.status(500).json({ message: 'Không thể tải danh sách nộp bài tập.' });
+  }
+});
+
+// Chi tiet anh bai nop va de bai (nap luoi khi giao vien bam xem anh bai lam)
+router.get('/submissions/:targetId', async (req, res) => {
+  try {
+    const targetId = Number(req.params.targetId);
+    const [[targets], [images]] = await Promise.all([
+      pool.query(
+        `SELECT
+           ht.id AS target_id,
+           ht.homework_id,
+           ht.student_id,
+           ht.status,
+           ht.submitted_at,
+           ht.teacher_comment,
+           ht.reviewed_at,
+           h.title AS homework_title,
+           h.description AS homework_description,
+           h.due_at,
+           h.attachment_url,
+           s.full_name AS student_name,
+           s.grade AS student_grade
+         FROM homework_targets ht
+         INNER JOIN homeworks h ON h.id = ht.homework_id
+         INNER JOIN students s ON s.id = ht.student_id
+         WHERE ht.id = ?
+         LIMIT 1`,
+        [targetId]
+      ),
+      pool.query(
+        `SELECT id, homework_target_id, image_url, uploaded_at
+         FROM homework_submission_images
+         WHERE homework_target_id = ?
+         ORDER BY id ASC`,
+        [targetId]
+      )
+    ]);
+
+    if (targets.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy bản ghi nộp bài.' });
+    }
+
+    return res.json({
+      submission: {
+        ...targets[0],
+        images
+      }
+    });
+  } catch (error) {
+    console.error('Loi tai chi tiet anh bai nop:', error);
+    return res.status(500).json({ message: 'Không thể tải ảnh bài nộp của học sinh.' });
+  }
+});
+
+// Giao vien danh dau da kiem tra (hoac mo khoa cho nop lai) va luu nhan xet
+router.put('/submissions/:targetId/review', async (req, res) => {
+  try {
+    const targetId = Number(req.params.targetId);
+    const teacherComment = String(req.body.teacher_comment || '').trim();
+    const action = String(req.body.action || 'review').trim();
+
+    const [rows] = await pool.query('SELECT id, status FROM homework_targets WHERE id = ? LIMIT 1', [targetId]);
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy bản ghi bài tập của học sinh.' });
+    }
+
+    const now = getVietnamNow();
+
+    if (action === 'unlock') {
+      const [imgs] = await pool.query(
+        'SELECT COUNT(*) AS cnt FROM homework_submission_images WHERE homework_target_id = ?',
+        [targetId]
+      );
+      const nextStatus = Number(imgs[0].cnt) > 0 ? 'submitted' : 'pending';
+      await pool.query(
+        'UPDATE homework_targets SET status = ?, teacher_comment = ?, reviewed_at = NULL WHERE id = ?',
+        [nextStatus, teacherComment || null, targetId]
+      );
+      return res.json({ message: 'Đã mở khóa để học sinh có thể nộp bổ sung hoặc nộp lại bài.' });
+    }
+
+    await pool.query(
+      "UPDATE homework_targets SET status = 'reviewed', teacher_comment = ?, reviewed_at = ? WHERE id = ?",
+      [teacherComment || null, now, targetId]
+    );
+
+    return res.json({ message: 'Đã đánh dấu kiểm tra và lưu nhận xét cho học sinh.' });
+  } catch (error) {
+    console.error('Loi cham BTVN:', error);
+    return res.status(500).json({ message: 'Lỗi máy chủ khi lưu nhận xét bài tập.' });
+  }
+});
+
+// Chi tiet 1 BTVN phia Admin (nap luoi description va attachment_url khi bam xem)
+router.get('/:id', async (req, res) => {
+  try {
+    const homeworkId = Number(req.params.id);
+    const [rows] = await pool.query(
+      `SELECT id, title, description, due_at, target_type, target_grade, attachment_url, created_at, updated_at
+       FROM homeworks
+       WHERE id = ?
+       LIMIT 1`,
+      [homeworkId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy bài tập.' });
+    }
+    return res.json({ homework: rows[0] });
+  } catch (error) {
+    console.error('Loi tai chi tiet BTVN:', error);
+    return res.status(500).json({ message: 'Không thể tải chi tiết bài tập về nhà.' });
+  }
+});
+
+// Giao BTVN moi (dung bulk INSERT tranh N+1 query)
 router.post('/', uploadSingleImage, async (req, res) => {
   const conn = await pool.getConnection();
   let uploadedAttachment = null;
@@ -147,12 +333,8 @@ router.post('/', uploadSingleImage, async (req, res) => {
     );
 
     const homeworkId = hwRes.insertId;
-    for (const stId of targetStudents) {
-      await conn.query(
-        'INSERT INTO homework_targets (homework_id, student_id, status) VALUES (?, ?, ?)',
-        [homeworkId, stId, 'pending']
-      );
-    }
+    const bulkTargets = targetStudents.map((stId) => [homeworkId, stId, 'pending']);
+    await conn.query('INSERT INTO homework_targets (homework_id, student_id, status) VALUES ?', [bulkTargets]);
 
     await conn.commit();
     return res.status(201).json({
@@ -202,136 +384,6 @@ router.delete('/:id', async (req, res) => {
   } catch (error) {
     console.error('Loi xoa BTVN:', error);
     return res.status(500).json({ message: 'Lỗi máy chủ khi xóa bài tập về nhà.' });
-  }
-});
-
-// Danh sach bai nop cua hoc sinh kem bo loc theo lop, hoc sinh, trang thai, bai tap
-router.get('/submissions', async (req, res) => {
-  try {
-    const homeworkId = req.query.homework_id ? Number(req.query.homework_id) : null;
-    const grade = req.query.grade ? Number(req.query.grade) : null;
-    const studentId = req.query.student_id ? Number(req.query.student_id) : null;
-    const status = String(req.query.status || '').trim();
-
-    let sql = `
-      SELECT
-        ht.id AS target_id,
-        ht.homework_id,
-        ht.student_id,
-        ht.status,
-        ht.submitted_at,
-        ht.teacher_comment,
-        ht.reviewed_at,
-        h.title AS homework_title,
-        h.description AS homework_description,
-        h.due_at,
-        h.attachment_url,
-        s.full_name AS student_name,
-        s.grade AS student_grade,
-        s.school AS student_school
-      FROM homework_targets ht
-      INNER JOIN homeworks h ON h.id = ht.homework_id
-      INNER JOIN students s ON s.id = ht.student_id
-      WHERE 1 = 1
-    `;
-    const params = [];
-
-    if (homeworkId) {
-      sql += ' AND ht.homework_id = ?';
-      params.push(homeworkId);
-    }
-    if (grade && VALID_GRADES.has(grade)) {
-      sql += ' AND s.grade = ?';
-      params.push(grade);
-    }
-    if (studentId) {
-      sql += ' AND ht.student_id = ?';
-      params.push(studentId);
-    }
-    if (['pending', 'submitted', 'reviewed'].includes(status)) {
-      sql += ' AND ht.status = ?';
-      params.push(status);
-    }
-
-    sql += `
-      ORDER BY
-        CASE ht.status
-          WHEN 'submitted' THEN 1
-          WHEN 'pending' THEN 2
-          WHEN 'reviewed' THEN 3
-        END ASC,
-        COALESCE(ht.submitted_at, h.due_at) DESC,
-        ht.id DESC
-    `;
-
-    const [targets] = await pool.query(sql, params);
-    if (targets.length === 0) {
-      return res.json({ submissions: [] });
-    }
-
-    const targetIds = targets.map((t) => t.target_id);
-    const [images] = await pool.query(
-      `SELECT id, homework_target_id, image_url, uploaded_at
-       FROM homework_submission_images
-       WHERE homework_target_id IN (?)
-       ORDER BY id ASC`,
-      [targetIds]
-    );
-
-    const imgMap = new Map();
-    for (const img of images) {
-      if (!imgMap.has(img.homework_target_id)) imgMap.set(img.homework_target_id, []);
-      imgMap.get(img.homework_target_id).push(img);
-    }
-
-    const submissions = targets.map((t) => ({
-      ...t,
-      images: imgMap.get(t.target_id) || []
-    }));
-
-    return res.json({ submissions });
-  } catch (error) {
-    console.error('Loi tai danh sach bai nop:', error);
-    return res.status(500).json({ message: 'Không thể tải danh sách nộp bài tập.' });
-  }
-});
-
-// Giao vien danh dau da kiem tra (hoac mo khoa cho nop lai) va luu nhan xet
-router.put('/submissions/:targetId/review', async (req, res) => {
-  try {
-    const targetId = Number(req.params.targetId);
-    const teacherComment = String(req.body.teacher_comment || '').trim();
-    const action = String(req.body.action || 'review').trim(); // 'review' | 'unlock'
-
-    const [rows] = await pool.query('SELECT id, status FROM homework_targets WHERE id = ? LIMIT 1', [targetId]);
-    if (rows.length === 0) {
-      return res.status(404).json({ message: 'Không tìm thấy bản ghi bài tập của học sinh.' });
-    }
-
-    const now = getVietnamNow();
-
-    if (action === 'unlock') {
-      const [imgs] = await pool.query(
-        'SELECT COUNT(*) AS cnt FROM homework_submission_images WHERE homework_target_id = ?',
-        [targetId]
-      );
-      const nextStatus = Number(imgs[0].cnt) > 0 ? 'submitted' : 'pending';
-      await pool.query(
-        'UPDATE homework_targets SET status = ?, teacher_comment = ?, reviewed_at = NULL WHERE id = ?',
-        [nextStatus, teacherComment || null, targetId]
-      );
-      return res.json({ message: 'Đã mở khóa để học sinh có thể nộp bổ sung hoặc nộp lại bài.' });
-    }
-
-    await pool.query(
-      "UPDATE homework_targets SET status = 'reviewed', teacher_comment = ?, reviewed_at = ? WHERE id = ?",
-      [teacherComment || null, now, targetId]
-    );
-
-    return res.json({ message: 'Đã đánh dấu kiểm tra và lưu nhận xét cho học sinh.' });
-  } catch (error) {
-    console.error('Loi cham BTVN:', error);
-    return res.status(500).json({ message: 'Lỗi máy chủ khi lưu nhận xét bài tập.' });
   }
 });
 

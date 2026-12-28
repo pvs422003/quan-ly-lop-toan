@@ -149,7 +149,6 @@ npm run dev
    - Quay lại tài khoản Giáo viên: Xem phóng to ảnh bài nộp, nhập nhận xét và bấm **Đánh dấu đã kiểm tra & Lưu nhận xét** (lúc này phía học sinh hiển thị nhận xét và khóa chỉnh sửa bài nộp).
 6. **Kho tài liệu 4 khối lớp (Ảnh <= 5 MB, Word <= 15 MB)**:
    - Giáo viên vào mục **Tài liệu học tập**, chọn mục Lớp 6/7/8/9, tải thử 1 ảnh đề cương và 1 tệp `.docx` kèm ghi chú tên hiển thị.
-   - Thử bật/tắt tùy chọn *Cho phép học sinh chuyển xem và tải tài liệu của cả 4 mục*.
    - Phía học sinh mở **Kho tài liệu**, bấm tải tệp về máy tính và điện thoại để kiểm tra tệp tải về giữ nguyên tên và đuôi `.docx` / `.jpg`.
 
 ---
