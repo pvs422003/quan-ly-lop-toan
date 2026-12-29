@@ -81,6 +81,22 @@ async function runSchemaSql() {
     );
   }
 
+  // Tu dong mo rong ENUM file_type cua bang materials de ho tro tep PDF tren CSDL da tao truoc do
+  const [matCols] = await pool.query(
+    `SELECT COLUMN_TYPE
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'materials'
+       AND COLUMN_NAME = 'file_type'
+     LIMIT 1`
+  );
+  if (matCols.length > 0 && !String(matCols[0].COLUMN_TYPE || '').toLowerCase().includes("'pdf'")) {
+    await pool.query(
+      `ALTER TABLE materials
+       MODIFY COLUMN file_type ENUM('image', 'word', 'pdf') NOT NULL`
+    );
+  }
+
   await ensurePerformanceIndexes();
 }
 

@@ -25,7 +25,8 @@
     openImageLightbox,
     openConfirmDialog,
     bindGlobalModals,
-    triggerMaterialDownload
+    triggerMaterialDownload,
+    triggerMaterialInlineView
   } = window.AppCommon;
 
   const { compressImageFile, validateMaterialInputFile } = window.ImageCompressor;
@@ -1532,6 +1533,7 @@
     container.innerHTML = state.materialsList
       .map((mat) => {
         const isImg = mat.file_type === 'image';
+        const isPdf = mat.file_type === 'pdf';
         return `
           <article class="card">
             <div class="card-header-row">
@@ -1549,6 +1551,11 @@
               ${
                 isImg
                   ? `<button type="button" class="btn btn-secondary js-preview-admin-material" data-id="${mat.id}" data-note="${escapeHtml(mat.note)}">Xem trước ảnh</button>`
+                  : ''
+              }
+              ${
+                isPdf
+                  ? `<button type="button" class="btn btn-secondary js-view-pdf-material" data-id="${mat.id}">Xem trực tiếp PDF</button>`
                   : ''
               }
               <button type="button" class="btn btn-primary js-download-material" data-id="${mat.id}">
@@ -2170,6 +2177,12 @@
       const dlMatBtn = e.target.closest('.js-download-material');
       if (dlMatBtn) {
         await triggerMaterialDownload(dlMatBtn.dataset.id, dlMatBtn);
+        return;
+      }
+
+      const viewPdfBtn = e.target.closest('.js-view-pdf-material');
+      if (viewPdfBtn) {
+        await triggerMaterialInlineView(viewPdfBtn.dataset.id, viewPdfBtn);
         return;
       }
 

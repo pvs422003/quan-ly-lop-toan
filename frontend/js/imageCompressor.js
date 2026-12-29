@@ -20,20 +20,21 @@
     const name = (file.name || '').toLowerCase();
     const isImg = /\.(jpg|jpeg|png|webp)$/.test(name);
     const isWord = /\.(doc|docx)$/.test(name);
+    const isPdf = /\.pdf$/.test(name);
 
-    if (!isImg && !isWord) {
-      throw new Error('Chỉ chấp nhận hình ảnh (.jpg, .jpeg, .png, .webp) hoặc tệp Word (.doc, .docx).');
+    if (!isImg && !isWord && !isPdf) {
+      throw new Error('Chỉ chấp nhận hình ảnh (.jpg, .jpeg, .png, .webp), tệp PDF (.pdf) hoặc tệp Word (.doc, .docx).');
     }
 
     if (isImg && file.size > MAX_FINAL_IMAGE_BYTES) {
       throw new Error('Tệp hình ảnh tài liệu vượt quá giới hạn tối đa 5 MB/tệp.');
     }
 
-    if (isWord && file.size > MAX_WORD_BYTES) {
-      throw new Error('Tệp Word vượt quá giới hạn tối đa 15 MB/tệp.');
+    if ((isWord || isPdf) && file.size > MAX_WORD_BYTES) {
+      throw new Error('Tệp PDF hoặc Word vượt quá giới hạn tối đa 15 MB/tệp.');
     }
 
-    return { isImage: isImg, isWord };
+    return { isImage: isImg, isWord, isPdf };
   }
 
   function loadImageElement(file) {

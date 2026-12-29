@@ -619,6 +619,21 @@
     }
   }
 
+  async function triggerMaterialInlineView(materialId, buttonEl) {
+    try {
+      if (buttonEl) buttonEl.disabled = true;
+      const data = await apiRequest(`/materials/${materialId}/download-link`, {
+        method: 'POST'
+      });
+      const fullInlineUrl = `${window.APP_CONFIG.API_BASE_URL}${data.downloadPath}&inline=1`;
+      window.open(fullInlineUrl, '_blank', 'noopener');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      if (buttonEl) buttonEl.disabled = false;
+    }
+  }
+
   window.AppCommon = {
     DAY_NAMES,
     getAuthToken,
@@ -649,6 +664,7 @@
     openConfirmDialog,
     closeConfirmDialog,
     bindGlobalModals,
-    triggerMaterialDownload
+    triggerMaterialDownload,
+    triggerMaterialInlineView
   };
 })();

@@ -2,7 +2,7 @@ const path = require('path');
 const multer = require('multer');
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
-const MAX_WORD_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_DOC_BYTES = 15 * 1024 * 1024; // 15 MB (ap dung cho Word va PDF)
 
 const ALLOWED_IMAGE_EXTS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
@@ -13,6 +13,13 @@ const ALLOWED_WORD_MIMES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/octet-stream',
   'application/zip'
+]);
+
+const ALLOWED_PDF_EXTS = new Set(['.pdf']);
+const ALLOWED_PDF_MIMES = new Set([
+  'application/pdf',
+  'application/x-pdf',
+  'application/octet-stream'
 ]);
 
 function decodeOriginalFilename(rawName) {
@@ -67,7 +74,7 @@ const uploadHomeworkSubmissionImages = multer({
 
 const uploadMaterialFile = multer({
   storage: memoryStorage,
-  limits: { fileSize: MAX_WORD_BYTES },
+  limits: { fileSize: MAX_DOC_BYTES },
   fileFilter: (req, file, cb) => {
     const cleanName = decodeOriginalFilename(file.originalname);
     const ext = path.extname(cleanName).toLowerCase();
@@ -75,15 +82,18 @@ const uploadMaterialFile = multer({
 
     const isImage = ALLOWED_IMAGE_EXTS.has(ext) && ALLOWED_IMAGE_MIMES.has(mime);
     const isWord = ALLOWED_WORD_EXTS.has(ext) && ALLOWED_WORD_MIMES.has(mime);
+    const isPdf = ALLOWED_PDF_EXTS.has(ext) && ALLOWED_PDF_MIMES.has(mime);
 
-    if (!isImage && !isWord) {
+    if (!isImage && !isWord && !isPdf) {
       return cb(
-        new Error('Định dạng không hợp lệ. Chỉ cho phép ảnh (.jpg, .jpeg, .png, .webp) hoặc tệp Word (.doc, .docx).')
+        new Error(
+          'Định dạng không hợp lệ. Chỉ cho phép ảnh (.jpg, .jpeg, .png, .webp), PDF (.pdf) hoặc Word (.doc, .docx).'
+        )
       );
     }
 
     file.decodedName = cleanName;
-    file.detectedType = isImage ? 'image' : 'word';
+    file.detectedType = isImage ? 'image' : isPdf ? 'pdf' : 'word';
     file.detectedExt = ext;
     cb(null, true);
   }
@@ -96,9 +106,9 @@ function validateMaterialSize(req, res, next) {
       message: 'Tài liệu dạng hình ảnh vượt quá dung lượng tối đa 5 MB/tệp.'
     });
   }
-  if (req.file.detectedType === 'word' && req.file.size > MAX_WORD_BYTES) {
+  if ((req.file.detectedType === 'word' || req.file.detectedType === 'pdf') && req.file.size > MAX_DOC_BYTES) {
     return res.status(400).json({
-      message: 'Tài liệu dạng Word vượt quá dung lượng tối đa 15 MB/tệp.'
+      message: 'Tài liệu dạng PDF hoặc Word vượt quá dung lượng tối đa 15 MB/tệp.'
     });
   }
   next();
@@ -111,7 +121,7 @@ function wrapMulter(multerMiddleware) {
       if (err instanceof multer.MulterError) {
         if (err.code === 'LIMIT_FILE_SIZE') {
           return res.status(400).json({
-            message: 'Dung lượng tệp vượt quá giới hạn cho phép (Ảnh tối đa 5 MB, Word tối đa 15 MB).'
+            message: 'Dung lượng tệp vượt quá giới hạn cho phép (Ảnh tối đa 5 MB, PDF và Word tối đa 15 MB).'
           });
         }
         if (err.code === 'LIMIT_FILE_COUNT') {
@@ -128,7 +138,8 @@ function wrapMulter(multerMiddleware) {
 
 module.exports = {
   MAX_IMAGE_BYTES,
-  MAX_WORD_BYTES,
+  MAX_WORD_BYTES: MAX_DOC_BYTES,
+  MAX_DOC_BYTES,
   decodeOriginalFilename,
   uploadSingleImage: wrapMulter(uploadSingleImage),
   uploadHomeworkSubmissionImages: wrapMulter(uploadHomeworkSubmissionImages),

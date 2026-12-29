@@ -148,7 +148,7 @@ CREATE TABLE IF NOT EXISTS materials (
   note VARCHAR(255) NOT NULL,
   original_filename VARCHAR(255) NOT NULL,
   file_ext VARCHAR(15) NOT NULL,
-  file_type ENUM('image', 'word') NOT NULL,
+  file_type ENUM('image', 'word', 'pdf') NOT NULL,
   mime_type VARCHAR(120) NOT NULL,
   file_size INT NOT NULL,
   file_url VARCHAR(500) NOT NULL,

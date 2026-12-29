@@ -20,7 +20,8 @@
     openImageLightbox,
     openConfirmDialog,
     bindGlobalModals,
-    triggerMaterialDownload
+    triggerMaterialDownload,
+    triggerMaterialInlineView
   } = window.AppCommon;
 
   const { compressImageFile } = window.ImageCompressor;
@@ -780,6 +781,7 @@
   // =========================================================================
   function buildMaterialDetailBodyHtml(matDetail) {
     const isImage = matDetail.file_type === 'image' && matDetail.file_url;
+    const isPdf = matDetail.file_type === 'pdf';
     const previewHtml = isImage
       ? `<div class="form-group">
            <span class="form-label">Xem trước tài liệu hình ảnh (bấm vào ảnh để phóng to):</span>
@@ -804,6 +806,11 @@
         ${
           isImage
             ? `<button type="button" class="btn btn-secondary js-zoom-img" data-url="${escapeHtml(matDetail.file_url)}" data-caption="${escapeHtml(matDetail.note)}">Phóng to ảnh</button>`
+            : ''
+        }
+        ${
+          isPdf
+            ? `<button type="button" class="btn btn-secondary js-view-pdf-material" data-id="${matDetail.id}">Xem trực tiếp PDF</button>`
             : ''
         }
         <button type="button" class="btn btn-primary js-download-material" data-id="${matDetail.id}">
@@ -1106,6 +1113,12 @@
             }
           }
         });
+        return;
+      }
+
+      const viewPdfBtn = e.target.closest('.js-view-pdf-material');
+      if (viewPdfBtn) {
+        await triggerMaterialInlineView(viewPdfBtn.dataset.id, viewPdfBtn);
         return;
       }
 

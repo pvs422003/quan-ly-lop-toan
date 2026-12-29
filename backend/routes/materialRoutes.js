@@ -138,7 +138,7 @@ router.get('/:id', authenticate, async (req, res) => {
   }
 });
 
-// Tai len tai lieu hinh anh (<= 5MB) hoac Word .doc/.docx (<= 15MB)
+// Tai len tai lieu hinh anh (<= 5MB), PDF (<= 15MB) hoac Word .doc/.docx (<= 15MB)
 router.post('/', authenticate, requireAdmin, ...uploadMaterialFile, async (req, res) => {
   try {
     const grade = Number(req.body.grade);
@@ -151,11 +151,12 @@ router.post('/', authenticate, requireAdmin, ...uploadMaterialFile, async (req, 
       return res.status(400).json({ message: 'Vui lòng nhập ghi chú hoặc tên hiển thị cho tài liệu.' });
     }
     if (!req.file) {
-      return res.status(400).json({ message: 'Vui lòng chọn tệp hình ảnh hoặc tệp Word cần tải lên.' });
+      return res.status(400).json({ message: 'Vui lòng chọn tệp hình ảnh, PDF hoặc Word cần tải lên.' });
     }
 
     const isWord = req.file.detectedType === 'word';
-    const resourceType = isWord ? 'raw' : 'image';
+    const isPdf = req.file.detectedType === 'pdf';
+    const resourceType = isWord || isPdf ? 'raw' : 'image';
 
     const uploaded = await uploadBufferToCloudinary(req.file.buffer, {
       subFolder: `tai_lieu_lop_${grade}`,
@@ -164,11 +165,13 @@ router.post('/', authenticate, requireAdmin, ...uploadMaterialFile, async (req, 
     });
 
     const now = getVietnamNow();
-    const mimeType = isWord
-      ? req.file.detectedExt === '.docx'
-        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-        : 'application/msword'
-      : req.file.mimetype;
+    const mimeType = isPdf
+      ? 'application/pdf'
+      : isWord
+        ? req.file.detectedExt === '.docx'
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : 'application/msword'
+        : req.file.mimetype;
 
     const [insertRes] = await pool.query(
       `INSERT INTO materials
@@ -335,10 +338,11 @@ router.get('/:id/download', async (req, res) => {
       mat.file_ext
     );
 
+    const dispositionMode = String(req.query.inline || '') === '1' ? 'inline' : 'attachment';
     res.setHeader('Content-Type', mat.mime_type || 'application/octet-stream');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(utf8Filename)}`
+      `${dispositionMode}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(utf8Filename)}`
     );
 
     const contentLength = upstream.headers.get('content-length');

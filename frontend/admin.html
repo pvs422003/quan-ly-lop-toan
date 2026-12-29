@@ -198,7 +198,7 @@
       <div class="section-header">
         <div>
           <h2 class="section-title">Kho tài liệu học tập (Lớp 6 - Lớp 9)</h2>
-          <p class="section-note">Tài liệu tự động khóa đúng khối lớp của từng học sinh. Hỗ trợ ảnh (tối đa 5 MB) và tệp Word (tối đa 15 MB).</p>
+          <p class="section-note">Tài liệu tự động khóa đúng khối lớp của từng học sinh. Hỗ trợ ảnh (tối đa 5 MB), PDF và tệp Word (tối đa 15 MB).</p>
         </div>
         <button type="button" id="openUploadMaterialBtn" class="btn btn-primary">Tải tài liệu mới lên</button>
       </div>
@@ -557,15 +557,15 @@
           </div>
 
           <div class="form-group">
-            <label class="form-label" for="matFileInput">Chọn tệp hình ảnh hoặc Word *</label>
+            <label class="form-label" for="matFileInput">Chọn tệp hình ảnh, PDF hoặc Word *</label>
             <input
               type="file"
               id="matFileInput"
               class="form-control"
-              accept=".jpg,.jpeg,.png,.webp,.doc,.docx"
+              accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,application/pdf"
               required
             >
-            <span class="form-hint">Hình ảnh (.jpg, .jpeg, .png, .webp): tối đa 5 MB. Tệp Word (.doc, .docx): tối đa 15 MB.</span>
+            <span class="form-hint">Hình ảnh (.jpg, .jpeg, .png, .webp): tối đa 5 MB. Tệp PDF (.pdf) và Word (.doc, .docx): tối đa 15 MB.</span>
           </div>
         </div>
         <div class="modal-footer">
