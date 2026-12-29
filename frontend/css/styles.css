@@ -151,6 +151,20 @@ body.modal-open {
   margin-bottom: 24px;
 }
 
+.auth-logo-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 12px;
+}
+
+.auth-logo-img {
+  height: 112px;
+  width: auto;
+  object-fit: contain;
+  display: block;
+  mix-blend-mode: multiply;
+}
+
 .auth-title {
   margin: 0 0 6px 0;
   font-size: 1.48rem;
@@ -209,6 +223,15 @@ body.modal-open {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.brand-logo-img {
+  height: 44px;
+  width: auto;
+  object-fit: contain;
+  display: block;
+  flex-shrink: 0;
+  mix-blend-mode: multiply;
 }
 
 .role-pill {
@@ -1558,6 +1581,10 @@ textarea.form-control {
 
   .brand-title {
     font-size: 1.16rem;
+  }
+
+  .brand-logo-img {
+    height: 52px;
   }
 
   /* Tren may tinh: thanh menu nam gon ngay trong thanh dau trang dang segmented pill */
