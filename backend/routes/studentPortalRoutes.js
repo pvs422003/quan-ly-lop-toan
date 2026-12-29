@@ -7,15 +7,14 @@ const { getVietnamNow } = require('../utils/time');
 
 const router = express.Router();
 
-// Moi API phia hoc sinh bat buoc xac thuc va chi thao tac tren req.user.studentId cua chinh minh
+// Moi API phia hoc sinh bat buoc xac thuc va chi thao tac tren req.user.studentId trich xuat tu token/DB
 router.use(authenticate, requireStudent);
 
 router.get('/overview', async (req, res) => {
   try {
     const studentId = req.user.studentId;
 
-    // Chay song song cac truy van doc lap bang Promise.all de giam toi da thoi gian cho DB
-    const [[students], [schedules], [mockScores], [currentSessions], [cycles]] = await Promise.all([
+    const [[students], [schedules], [currentSessions], [cycles]] = await Promise.all([
       pool.query(
         `SELECT id, full_name, grade, school, current_cycle_number, updated_at
          FROM students
@@ -28,13 +27,6 @@ router.get('/overview', async (req, res) => {
          FROM student_schedules
          WHERE student_id = ?
          ORDER BY day_of_week ASC, start_time ASC`,
-        [studentId]
-      ),
-      pool.query(
-        `SELECT id, score, exam_date, note, created_at
-         FROM mock_scores
-         WHERE student_id = ?
-         ORDER BY COALESCE(exam_date, '1970-01-01') DESC, id DESC`,
         [studentId]
       ),
       pool.query(
@@ -60,7 +52,6 @@ router.get('/overview', async (req, res) => {
     return res.json({
       student: students[0],
       schedules,
-      mock_scores: mockScores,
       current_sessions_count: currentSessions.length,
       target_sessions: 12,
       current_sessions: currentSessions,
@@ -69,6 +60,26 @@ router.get('/overview', async (req, res) => {
   } catch (error) {
     console.error('Loi tai tong quan hoc sinh:', error);
     return res.status(500).json({ message: 'Không thể tải dữ liệu học tập cá nhân.' });
+  }
+});
+
+// Lay bang diem 5 cot cua hoc sinh dang dang nhap (sap xep cu -> moi theo exam_date ASC, id ASC)
+router.get('/scores', async (req, res) => {
+  try {
+    const studentId = req.user.studentId;
+
+    const [scores] = await pool.query(
+      `SELECT id, score_type, score, exam_date, note, created_at, updated_at
+       FROM student_scores
+       WHERE student_id = ?
+       ORDER BY exam_date ASC, id ASC`,
+      [studentId]
+    );
+
+    return res.json({ scores });
+  } catch (error) {
+    console.error('Loi tai bang diem hoc sinh:', error);
+    return res.status(500).json({ message: 'Không thể tải bảng điểm cá nhân.' });
   }
 });
 
@@ -101,7 +112,7 @@ router.get('/cycles/:cycleId/sessions', async (req, res) => {
   }
 });
 
-// Danh sach BTVN nhe: chi lay tieu de, trang thai va moc thoi gian de hien thi thanh ngang (accordion)
+// Danh sach BTVN nhe kem moc cap nhat anh da cham de dong bo tuc thi khi giao vien ve cham bai
 router.get('/homeworks', async (req, res) => {
   try {
     const studentId = req.user.studentId;
@@ -116,10 +127,13 @@ router.get('/homeworks', async (req, res) => {
          h.title,
          h.due_at,
          h.created_at,
-         h.updated_at
+         h.updated_at,
+         COALESCE(MAX(COALESCE(hsi.updated_at, hsi.annotated_at, hsi.uploaded_at)), '') AS last_image_updated_at
        FROM homework_targets ht
        INNER JOIN homeworks h ON h.id = ht.homework_id
-       WHERE ht.student_id = ?`,
+       LEFT JOIN homework_submission_images hsi ON hsi.homework_target_id = ht.id
+       WHERE ht.student_id = ?
+       GROUP BY ht.id, h.title, h.due_at, h.created_at, h.updated_at`,
       [studentId]
     );
 
@@ -130,7 +144,7 @@ router.get('/homeworks', async (req, res) => {
   }
 });
 
-// Chi tiet 1 BTVN (nap luoi khi hoc sinh bam xo thanh tieu de)
+// Chi tiet 1 BTVN (bao gom anh goc va anh da cham cua dung studentId dang dang nhap)
 router.get('/homeworks/:targetId', async (req, res) => {
   try {
     const studentId = req.user.studentId;
@@ -158,7 +172,14 @@ router.get('/homeworks/:targetId', async (req, res) => {
         [targetId, studentId]
       ),
       pool.query(
-        `SELECT hsi.id, hsi.homework_target_id, hsi.image_url, hsi.uploaded_at
+        `SELECT
+           hsi.id,
+           hsi.homework_target_id,
+           hsi.image_url,
+           hsi.annotated_image_url,
+           hsi.annotated_at,
+           hsi.uploaded_at,
+           hsi.updated_at
          FROM homework_submission_images hsi
          INNER JOIN homework_targets ht ON ht.id = hsi.homework_target_id
          WHERE hsi.homework_target_id = ? AND ht.student_id = ?
@@ -223,17 +244,18 @@ router.post('/homeworks/:targetId/submit', uploadHomeworkSubmissionImages, async
 
     if (mode === 'replace') {
       const [oldImages] = await pool.query(
-        'SELECT id, image_public_id FROM homework_submission_images WHERE homework_target_id = ?',
+        'SELECT id, image_public_id, annotated_public_id FROM homework_submission_images WHERE homework_target_id = ?',
         [targetId]
       );
       await pool.query('DELETE FROM homework_submission_images WHERE homework_target_id = ?', [targetId]);
-      Promise.allSettled(oldImages.map((img) => deleteFromCloudinary(img.image_public_id, 'image')));
+      const oldPids = oldImages.flatMap((img) => [img.image_public_id, img.annotated_public_id]).filter(Boolean);
+      Promise.allSettled(oldPids.map((pid) => deleteFromCloudinary(pid, 'image')));
     }
 
     if (uploadedResults.length > 0) {
-      const bulkValues = uploadedResults.map((up) => [targetId, up.secureUrl, up.publicId, now]);
+      const bulkValues = uploadedResults.map((up) => [targetId, up.secureUrl, up.publicId, now, now]);
       await pool.query(
-        'INSERT INTO homework_submission_images (homework_target_id, image_url, image_public_id, uploaded_at) VALUES ?',
+        'INSERT INTO homework_submission_images (homework_target_id, image_url, image_public_id, uploaded_at, updated_at) VALUES ?',
         [bulkValues]
       );
     }
@@ -273,7 +295,7 @@ router.delete('/homeworks/:targetId/images/:imageId', async (req, res) => {
     }
 
     const [imgs] = await pool.query(
-      'SELECT id, image_public_id FROM homework_submission_images WHERE id = ? AND homework_target_id = ? LIMIT 1',
+      'SELECT id, image_public_id, annotated_public_id FROM homework_submission_images WHERE id = ? AND homework_target_id = ? LIMIT 1',
       [imageId, targetId]
     );
     if (imgs.length === 0) {
@@ -281,7 +303,8 @@ router.delete('/homeworks/:targetId/images/:imageId', async (req, res) => {
     }
 
     await pool.query('DELETE FROM homework_submission_images WHERE id = ?', [imageId]);
-    await deleteFromCloudinary(imgs[0].image_public_id, 'image');
+    const pids = [imgs[0].image_public_id, imgs[0].annotated_public_id].filter(Boolean);
+    await Promise.allSettled(pids.map((pid) => deleteFromCloudinary(pid, 'image')));
 
     const [remaining] = await pool.query(
       'SELECT COUNT(*) AS cnt FROM homework_submission_images WHERE homework_target_id = ?',

@@ -1,6 +1,10 @@
 (function initStudentPortal() {
   const {
     DAY_NAMES,
+    SCORE_TYPES,
+    SCORE_TYPE_LABELS,
+    formatScoreNumber,
+    buildVersionedImageUrl,
     getAuthToken,
     getStoredUser,
     saveAuthSession,
@@ -30,12 +34,15 @@
     user: null,
     activeMainTab: 'progress',
     overview: null,
+    scores: [],
+    selectedScoreId: null,
     expandedCycleIds: new Set(),
     cycleSessionsMap: new Map(),
-    hwSubTab: 'pending', // 'pending' = BT chua lam | 'done' = Da lam
+    hwSubTab: 'pending',
     homeworks: [],
     expandedHwIds: new Set(),
     hwDetailsMap: new Map(),
+    hwImageShowOriginal: new Set(),
     materials: [],
     expandedMaterialIds: new Set(),
     materialDetailsMap: new Map(),
@@ -57,8 +64,10 @@
         panels.forEach((p) => p.classList.toggle('hidden', p.id !== `tab-${target}`));
         window.scrollTo(0, 0);
 
-        if (target === 'progress' || target === 'scores') {
+        if (target === 'progress') {
           loadOverview({ background: Boolean(state.overview) });
+        } else if (target === 'scores') {
+          loadStudentScores({ background: state.scores.length > 0 });
         } else if (target === 'homework') {
           loadStudentHomeworks({ background: state.homeworks.length > 0 });
         } else if (target === 'materials') {
@@ -69,7 +78,7 @@
   }
 
   // =========================================================================
-  // 1. MUC BUOI HOC (LICH HOC TREN CUNG + X/12 BUOI) VA MUC DIEM RIENG BIET
+  // 1. MUC BUOI HOC (LICH HOC TREN CUNG + X/12 BUOI)
   // =========================================================================
   function renderSessionItemHtml(sess) {
     const timeStr = formatVietnamDateTimeDisplay(sess.attended_at);
@@ -113,7 +122,6 @@
     document.getElementById('studentCycleSummaryCard').innerHTML = renderSkeletonCardsHtml(1);
     document.getElementById('studentCurrentSessionsList').innerHTML = renderSkeletonCardsHtml(2);
     document.getElementById('studentHistoryCyclesList').innerHTML = renderSkeletonBarsHtml(2);
-    document.getElementById('studentMockScoresContainer').innerHTML = renderSkeletonCardsHtml(2);
   }
 
   function renderOverview() {
@@ -135,7 +143,6 @@
       matGradeNote.textContent = `Danh sách tài liệu học tập dành riêng cho Lớp ${st.grade}`;
     }
 
-    // 1. Lich hoc co dinh hang tuan (nam ngay vi tri tren cung cua muc Buoi hoc)
     const schEl = document.getElementById('studentSchedulesContainer');
     if (!data.schedules || data.schedules.length === 0) {
       schEl.innerHTML = '<div class="empty-state">Giáo viên chưa cập nhật lịch học cố định hàng tuần.</div>';
@@ -152,7 +159,6 @@
       `;
     }
 
-    // 2. Thong ke chu ky X/12 buoi
     const summaryCard = document.getElementById('studentCycleSummaryCard');
     summaryCard.className = isDue ? 'card card-due' : 'card card-hero';
     summaryCard.innerHTML = `
@@ -175,7 +181,6 @@
       </p>
     `;
 
-    // 3. Cac buoi da hoc trong chu ky hien tai
     const curListEl = document.getElementById('studentCurrentSessionsList');
     if (!data.current_sessions || data.current_sessions.length === 0) {
       curListEl.innerHTML = '<div class="empty-state">Chưa có buổi học nào trong chu kỳ hiện tại.</div>';
@@ -183,7 +188,6 @@
       curListEl.innerHTML = data.current_sessions.map(renderSessionItemHtml).join('');
     }
 
-    // 4. Lich su cac chu ky 12 buoi truoc do (giu nguyen trang thai dang mo khi dong bo nen)
     const histEl = document.getElementById('studentHistoryCyclesList');
     if (!data.history_cycles || data.history_cycles.length === 0) {
       histEl.innerHTML = '<div class="empty-state">Chưa có lịch sử chu kỳ cũ.</div>';
@@ -222,32 +226,6 @@
         })
         .join('');
     }
-
-    // 5. Muc Diem rieng biet (chi hien thi diem kiem tra thu va ghi chu lien quan)
-    const scoreEl = document.getElementById('studentMockScoresContainer');
-    if (!data.mock_scores || data.mock_scores.length === 0) {
-      scoreEl.innerHTML = '<div class="empty-state">Chưa có điểm kiểm tra thử nào được ghi nhận.</div>';
-    } else {
-      scoreEl.innerHTML = data.mock_scores
-        .map(
-          (sc) => `
-            <div class="card">
-              <div class="card-header-row">
-                <strong>Điểm kiểm tra: ${escapeHtml(sc.score)} / 10</strong>
-                <span class="badge badge-grade">${
-                  sc.exam_date ? 'Ngày: ' + escapeHtml(formatVietnamDateDisplay(sc.exam_date)) : 'Kiểm tra thử'
-                }</span>
-              </div>
-              ${
-                sc.note
-                  ? `<p class="card-meta"><strong>Ghi chú:</strong> ${escapeHtml(sc.note)}</p>`
-                  : '<p class="card-meta">Không có ghi chú thêm.</p>'
-              }
-            </div>
-          `
-        )
-        .join('');
-    }
   }
 
   async function loadOverview({ background = false } = {}) {
@@ -278,7 +256,7 @@
       state.expandedCycleIds.delete(id);
       detailWrap.classList.add('hidden');
       if (btnEl) {
-        const cyc = (state.overview && state.overview.history_cycles || []).find((c) => Number(c.id) === id);
+        const cyc = ((state.overview && state.overview.history_cycles) || []).find((c) => Number(c.id) === id);
         btnEl.textContent = `Xem chi tiết ${cyc ? cyc.sessions_count : ''} buổi học`;
       }
       return;
@@ -311,7 +289,122 @@
   }
 
   // =========================================================================
-  // 2. GIAO DIEN BTVN: 2 TAB (BT CHUA LAM / DA LAM) + THANH NGANG XO XUONG
+  // 2. BANG DIEM 5 COT (KTTX | KTGK1 | KTGK2 | KTCK1 | KTCK2)
+  // =========================================================================
+  function renderStudentScoreDetailBox() {
+    const detailBox = document.getElementById('studentScoreDetailBox');
+    if (!detailBox) return;
+
+    if (!state.selectedScoreId) {
+      detailBox.classList.add('hidden');
+      detailBox.innerHTML = '';
+      return;
+    }
+
+    const item = state.scores.find((s) => Number(s.id) === Number(state.selectedScoreId));
+    if (!item) {
+      state.selectedScoreId = null;
+      detailBox.classList.add('hidden');
+      detailBox.innerHTML = '';
+      return;
+    }
+
+    const typeLabel = SCORE_TYPE_LABELS[item.score_type] || item.score_type;
+    const dateText = item.exam_date ? formatVietnamDateDisplay(item.exam_date) : 'Chưa ghi ngày';
+    const noteText = item.note ? escapeHtml(item.note) : 'Không có ghi chú';
+
+    detailBox.classList.remove('hidden');
+    detailBox.innerHTML = `
+      <div><strong>${escapeHtml(typeLabel)} (${escapeHtml(item.score_type)}):</strong> ${escapeHtml(formatScoreNumber(item.score))} điểm</div>
+      <div class="card-meta"><strong>Ngày kiểm tra:</strong> ${escapeHtml(dateText)}</div>
+      <div class="card-meta"><strong>Ghi chú:</strong> ${noteText}</div>
+    `;
+  }
+
+  function renderStudentScoresTable() {
+    const container = document.getElementById('studentMockScoresContainer');
+    if (!container) return;
+
+    const grouped = {
+      KTTX: [],
+      KTGK1: [],
+      KTGK2: [],
+      KTCK1: [],
+      KTCK2: []
+    };
+
+    // Sap xep tu cu den moi (exam_date tang dan, sau do id tang dan)
+    const sorted = [...(state.scores || [])].sort((a, b) => {
+      const da = String(a.exam_date || '');
+      const db = String(b.exam_date || '');
+      if (da !== db) return da.localeCompare(db);
+      return Number(a.id) - Number(b.id);
+    });
+
+    for (const sc of sorted) {
+      if (grouped[sc.score_type]) {
+        grouped[sc.score_type].push(sc);
+      }
+    }
+
+    const headersHtml = SCORE_TYPES.map((t) => `<th scope="col">${escapeHtml(t.code)}</th>`).join('');
+    const cellsHtml = SCORE_TYPES.map((t) => {
+      const list = grouped[t.code] || [];
+      if (list.length === 0) {
+        return '<td><span class="score-empty-dash">-</span></td>';
+      }
+      const chips = list
+        .map((sc) => {
+          const isActive = Number(state.selectedScoreId) === Number(sc.id);
+          return `
+            <button
+              type="button"
+              class="score-chip-btn js-student-score-chip${isActive ? ' active' : ''}"
+              data-score-id="${sc.id}"
+            >${escapeHtml(formatScoreNumber(sc.score))}</button>
+          `;
+        })
+        .join('');
+      return `<td><div class="score-cell-stack">${chips}</div></td>`;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="score-table-wrap">
+        <table class="score-table" aria-label="Bảng điểm 5 cột">
+          <thead>
+            <tr>${headersHtml}</tr>
+          </thead>
+          <tbody>
+            <tr>${cellsHtml}</tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    renderStudentScoreDetailBox();
+  }
+
+  async function loadStudentScores({ background = false } = {}) {
+    try {
+      await swrFetch({
+        cacheKey: 'student_scores_5col',
+        endpoint: '/student/scores',
+        background,
+        onFirstLoadSkeleton: () => {
+          document.getElementById('studentMockScoresContainer').innerHTML = renderSkeletonCardsHtml(1);
+        },
+        onData: (data) => {
+          state.scores = (data && data.scores) || [];
+          renderStudentScoresTable();
+        }
+      });
+    } catch (err) {
+      if (!background) showToast(err.message, 'error');
+    }
+  }
+
+  // =========================================================================
+  // 3. GIAO DIEN BTVN: 2 TAB + ACCORDION + XEM ANH DA CHAM / ANH GOC
   // =========================================================================
   function getHwStatusBadge(status) {
     if (status === 'reviewed') {
@@ -335,7 +428,6 @@
 
     if (state.hwSubTab === 'pending') {
       const pendingList = all.filter((h) => h.status === 'pending');
-      // Sap xep theo deadline tang dan (gan den nhat hoac da qua han len dau; khong co deadline xep cuoi)
       return pendingList.sort((a, b) => {
         const dueA = parseDateMs(a.due_at);
         const dueB = parseDateMs(b.due_at);
@@ -347,7 +439,6 @@
       });
     }
 
-    // Muc "Da lam": gom submitted va reviewed, sap xep thoi gian nop moi nhat len dau
     const doneList = all.filter((h) => h.status === 'submitted' || h.status === 'reviewed');
     return doneList.sort((a, b) => {
       const subA = parseDateMs(a.submitted_at) || parseDateMs(a.reviewed_at) || 0;
@@ -375,6 +466,68 @@
     }
   }
 
+  function renderStudentSubmittedImageCard(img, idx, hwDetail, canEditSubmission) {
+    const imgId = Number(img.id);
+    const hasAnnotated = Boolean(img.annotated_image_url);
+    const showOriginal = hasAnnotated && state.hwImageShowOriginal.has(imgId);
+    const versionStamp = img.updated_at || img.annotated_at || '';
+
+    const activeUrl =
+      hasAnnotated && !showOriginal
+        ? buildVersionedImageUrl(img.annotated_image_url, versionStamp)
+        : img.image_url;
+
+    const modeLabel = hasAnnotated
+      ? showOriginal
+        ? 'Đang xem: Ảnh gốc'
+        : 'Ảnh đã chấm'
+      : `Ảnh bài làm ${idx + 1}`;
+
+    const captionText = `${hwDetail.title} - Ảnh ${idx + 1} (${hasAnnotated && !showOriginal ? 'Đã chấm' : 'Ảnh gốc'})`;
+
+    return `
+      <div class="sub-image-card${hasAnnotated ? ' is-annotated' : ''}">
+        <button
+          type="button"
+          class="sub-image-preview-btn js-zoom-img"
+          data-url="${escapeHtml(activeUrl)}"
+          data-caption="${escapeHtml(captionText)}"
+        >
+          <img
+            class="sub-image-preview-el"
+            src="${escapeHtml(activeUrl)}"
+            alt="${escapeHtml(captionText)}"
+            loading="lazy"
+            decoding="async"
+          >
+        </button>
+        <div class="sub-image-meta">
+          <span class="badge ${hasAnnotated && !showOriginal ? 'badge-success' : 'badge-neutral'}">${escapeHtml(modeLabel)}</span>
+          ${
+            hasAnnotated
+              ? `<button
+                   type="button"
+                   class="btn btn-secondary sub-image-btn js-toggle-student-img-version"
+                   data-target-id="${hwDetail.target_id}"
+                   data-image-id="${imgId}"
+                 >${showOriginal ? 'Xem ảnh đã chấm' : 'Xem ảnh gốc'}</button>`
+              : ''
+          }
+          ${
+            canEditSubmission
+              ? `<button
+                   type="button"
+                   class="btn btn-danger-outline sub-image-btn js-delete-submitted-img"
+                   data-target-id="${hwDetail.target_id}"
+                   data-image-id="${imgId}"
+                 >Xóa ảnh</button>`
+              : ''
+          }
+        </div>
+      </div>
+    `;
+  }
+
   function buildHomeworkDetailBodyHtml(hwDetail) {
     const canEditSubmission = hwDetail.status !== 'reviewed';
 
@@ -394,23 +547,10 @@
     const submittedImgsHtml =
       hwDetail.images && hwDetail.images.length > 0
         ? `<div class="form-group">
-             <span class="form-label">Ảnh bài làm đã nộp (${hwDetail.images.length} ảnh):</span>
-             <div class="thumb-grid">
+             <span class="form-label">Bài làm của bạn (${hwDetail.images.length} ảnh - bấm vào ảnh để phóng to toàn màn hình):</span>
+             <div class="sub-image-grid">
                ${hwDetail.images
-                 .map(
-                   (img, idx) => `
-                     <div class="thumb-box">
-                       <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(img.image_url)}" data-caption="Bài làm ${escapeHtml(hwDetail.title)} - Ảnh ${idx + 1}">
-                         <img class="thumb-img" src="${escapeHtml(img.image_url)}" alt="Ảnh bài làm ${idx + 1}" loading="lazy" decoding="async">
-                       </button>
-                       ${
-                         canEditSubmission
-                           ? `<button type="button" class="thumb-delete-btn js-delete-submitted-img" data-target-id="${hwDetail.target_id}" data-image-id="${img.id}">Xóa ảnh</button>`
-                           : ''
-                       }
-                     </div>
-                   `
-                 )
+                 .map((img, idx) => renderStudentSubmittedImageCard(img, idx, hwDetail, canEditSubmission))
                  .join('')}
              </div>
            </div>`
@@ -463,10 +603,11 @@
   }
 
   function makeHwVersionStamp(hw) {
-    return `${hw.status}|${hw.submitted_at || ''}|${hw.reviewed_at || ''}|${hw.updated_at || ''}|${hw.title || ''}|${hw.due_at || ''}`;
+    return `${hw.status}|${hw.submitted_at || ''}|${hw.reviewed_at || ''}|${hw.updated_at || ''}|${
+      hw.last_image_updated_at || ''
+    }|${hw.title || ''}|${hw.due_at || ''}`;
   }
 
-  // Cap nhat danh sach thanh ngang BTVN muot ma, giu nguyen cac thanh dang mo xo xuong khi dong bo ngam
   function reconcileHomeworkAccordionList() {
     updateHwSubTabButtons();
     const container = document.getElementById('studentHomeworkList');
@@ -481,7 +622,6 @@
       return;
     }
 
-    // Xoa empty-state hoac skeleton neu co
     if (container.querySelector('.empty-state, .skeleton-stack')) {
       container.innerHTML = '';
     }
@@ -756,7 +896,6 @@
       showToast(res.message || 'Nộp bài tập thành công.', 'success');
       closeSubmitHomeworkModal();
 
-      // Tu dong chuyen sang tab "Da lam", mo san bai vua nop va cap nhat ngay lap tuc
       invalidateSwrCache('student_homeworks_list');
       invalidateSwrCache(`student_hw_detail_${targetId}`);
       state.hwDetailsMap.delete(targetId);
@@ -777,7 +916,7 @@
   }
 
   // =========================================================================
-  // 3. KHO TAI LIEU HOC SINH (DUNG KHOI LOP, THANH NGANG XO XUONG, KHONG TAI TRUOC ANH)
+  // 4. KHO TAI LIEU HOC SINH (DUNG KHOI LOP, ACCORDION, KHONG TAI TRUOC ANH)
   // =========================================================================
   function buildMaterialDetailBodyHtml(matDetail) {
     const isImage = matDetail.file_type === 'image' && matDetail.file_url;
@@ -1000,7 +1139,6 @@
   }
 
   function bindEvents() {
-    // Sub-tabs loc BTVN (BT chua lam / Da lam)
     document.getElementById('hwFilterPendingBtn').addEventListener('click', () => {
       if (state.hwSubTab === 'pending') return;
       state.hwSubTab = 'pending';
@@ -1013,7 +1151,6 @@
       reconcileHomeworkAccordionList();
     });
 
-    // Tim kiem tuc thi trong danh sach tai lieu da tai ve
     document.getElementById('studentMaterialSearchInput').addEventListener('input', () => {
       clearTimeout(state.materialSearchTimer);
       state.materialSearchTimer = setTimeout(() => {
@@ -1021,7 +1158,6 @@
       }, 120);
     });
 
-    // Modal nop BTVN
     const camInput = document.getElementById('hwCameraInput');
     const galInput = document.getElementById('hwGalleryInput');
 
@@ -1041,11 +1177,35 @@
     document.getElementById('cancelSubmitHwBtn').addEventListener('click', closeSubmitHomeworkModal);
     document.getElementById('confirmSubmitHwBtn').addEventListener('click', submitStagedHomework);
 
-    // Uy quyen su kien click toan trang
     document.body.addEventListener('click', async (e) => {
       const zoomBtn = e.target.closest('.js-zoom-img');
       if (zoomBtn) {
         openImageLightbox(zoomBtn.dataset.url, zoomBtn.dataset.caption || 'Xem ảnh');
+        return;
+      }
+
+      const scoreChipBtn = e.target.closest('.js-student-score-chip');
+      if (scoreChipBtn) {
+        const clickedId = Number(scoreChipBtn.dataset.scoreId);
+        state.selectedScoreId = state.selectedScoreId === clickedId ? null : clickedId;
+        renderStudentScoresTable();
+        return;
+      }
+
+      const toggleImgVerBtn = e.target.closest('.js-toggle-student-img-version');
+      if (toggleImgVerBtn) {
+        const imgId = Number(toggleImgVerBtn.dataset.imageId);
+        const targetId = Number(toggleImgVerBtn.dataset.targetId);
+        if (state.hwImageShowOriginal.has(imgId)) {
+          state.hwImageShowOriginal.delete(imgId);
+        } else {
+          state.hwImageShowOriginal.add(imgId);
+        }
+        const detail = state.hwDetailsMap.get(targetId);
+        const bodyEl = document.getElementById(`hw-acc-body-${targetId}`);
+        if (detail && bodyEl && state.expandedHwIds.has(targetId)) {
+          bodyEl.innerHTML = buildHomeworkDetailBodyHtml(detail);
+        }
         return;
       }
 
@@ -1099,6 +1259,7 @@
                 method: 'DELETE'
               });
               showToast(res.message, 'success');
+              state.hwImageShowOriginal.delete(imageId);
               invalidateSwrCache('student_homeworks_list');
               invalidateSwrCache(`student_hw_detail_${targetId}`);
               state.hwDetailsMap.delete(targetId);
@@ -1146,10 +1307,10 @@
     bindEvents();
 
     try {
-      // Hien thi tuc thi tu SWR cache (neu da co) va xac thuc dong thoi song song bang Promise.all
       const [me] = await Promise.all([
         apiRequest('/auth/me'),
         loadOverview({ background: false }),
+        loadStudentScores({ background: true }),
         loadStudentHomeworks({ background: true }),
         loadStudentMaterials({ background: true })
       ]);
@@ -1167,18 +1328,24 @@
       state.user = me.user;
       saveAuthSession(token, me.user);
 
-      // Bat dong bo tu dong ngam (khi co thay doi tu giao vien hoac quay lai ung dung tu nen dien thoai)
       state.autoSync = startAutoSync({
         intervalMs: 12000,
         onScopesChanged: async (changedScopes) => {
           const tasks = [];
-          if (changedScopes.includes('overview') || changedScopes.includes('scores')) {
+          if (changedScopes.includes('overview')) {
+            invalidateSwrCache('student_overview');
             tasks.push(loadOverview({ background: true }));
           }
+          if (changedScopes.includes('scores')) {
+            invalidateSwrCache('student_scores_5col');
+            tasks.push(loadStudentScores({ background: true }));
+          }
           if (changedScopes.includes('homeworks')) {
+            invalidateSwrCache('student_homeworks_list');
             tasks.push(loadStudentHomeworks({ background: true }));
           }
           if (changedScopes.includes('materials')) {
+            invalidateSwrCache('student_materials_list');
             tasks.push(loadStudentMaterials({ background: true }));
           }
           if (tasks.length > 0) {

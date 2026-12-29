@@ -58,7 +58,6 @@ body {
 
 body.modal-open {
   overflow: hidden;
-  touch-action: none;
 }
 
 .hidden {
@@ -275,6 +274,15 @@ body.modal-open {
 
 .nav-inner-5 {
   grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.nav-inner-6 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.nav-inner-6 .nav-tab {
+  font-size: 0.73rem;
+  padding: 8px 2px;
 }
 
 .nav-inner-4 {
@@ -1184,6 +1192,364 @@ textarea.form-control {
   margin-bottom: 0;
 }
 
+/* =========================================================================
+   BANG DIEM 5 COT (KTTX | KTGK1 | KTGK2 | KTCK1 | KTCK2)
+   ========================================================================= */
+.score-entry-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.score-table-wrap {
+  width: 100%;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.score-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-table th {
+  width: 20%;
+  padding: 10px 3px;
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  background: var(--primary-soft);
+  color: var(--primary-hover);
+  border-bottom: 1px solid var(--border-light);
+  border-right: 1px solid var(--border-light);
+}
+
+.score-table th:last-child,
+.score-table td:last-child {
+  border-right: none;
+}
+
+.score-table td {
+  width: 20%;
+  vertical-align: top;
+  padding: 8px 4px;
+  border-right: 1px solid var(--border-light);
+  text-align: center;
+}
+
+.score-cell-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.score-chip-btn {
+  width: 100%;
+  max-width: 62px;
+  min-height: var(--touch-min);
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--primary-border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  text-align: center;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.score-chip-btn:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+
+.score-chip-btn.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.score-empty-dash {
+  display: block;
+  padding: 8px 0;
+  color: var(--text-muted);
+  font-weight: 600;
+  text-align: center;
+}
+
+.score-detail-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-left: 4px solid var(--primary);
+  font-size: 0.92rem;
+}
+
+/* The anh bai nop BTVN kem trang thai cham / doi chieu anh goc - anh da cham */
+.sub-image-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.sub-image-card {
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-subtle);
+  display: flex;
+  flex-direction: column;
+}
+
+.sub-image-card.is-annotated {
+  border-color: var(--success-border);
+  background: #f7fef9;
+}
+
+.sub-image-preview-btn {
+  display: block;
+  width: 100%;
+  height: 150px;
+  padding: 0;
+  border: none;
+  background: #0f172a;
+  cursor: pointer;
+}
+
+.sub-image-preview-el {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sub-image-meta {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sub-image-btn {
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: 8px 10px;
+  font-size: 0.84rem;
+}
+
+/* =========================================================================
+   TRINH VE KHOANH LOI & GHI CHU TREN ANH BTVN (HTML5 CANVAS)
+   ========================================================================= */
+.annotator-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1700;
+  background: #0b1120;
+  display: flex;
+  flex-direction: column;
+  color: #f8fafc;
+}
+
+.annotator-topbar {
+  flex-shrink: 0;
+  background: #1e293b;
+  border-bottom: 1px solid #334155;
+  padding: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.annotator-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.annotator-title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.annotator-top-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.annotator-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px;
+  background: #0b1120;
+  display: flex;
+  align-items: flex-start;
+}
+
+.annotator-canvas-holder {
+  margin: 0 auto;
+  flex-shrink: 0;
+}
+
+.annotator-canvas-holder.zoom-100 { width: 100%; }
+.annotator-canvas-holder.zoom-125 { width: 135vw; }
+.annotator-canvas-holder.zoom-150 { width: 170vw; }
+.annotator-canvas-holder.zoom-200 { width: 220vw; }
+.annotator-canvas-holder.zoom-250 { width: 280vw; }
+
+.annotator-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #ffffff;
+  border-radius: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.annotator-canvas.mode-draw {
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.annotator-canvas.mode-pan {
+  touch-action: pan-x pan-y pinch-zoom;
+  cursor: grab;
+}
+
+.annotator-toolbar {
+  flex-shrink: 0;
+  background: #1e293b;
+  border-top: 1px solid #334155;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom)) 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.annotator-tool-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 2px;
+  align-items: center;
+}
+
+.ann-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #475569;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ann-btn:hover:not(:disabled) {
+  background: #334155;
+}
+
+.ann-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ann-btn.active {
+  background: var(--primary);
+  border-color: #93c5fd;
+  color: #ffffff;
+}
+
+.ann-btn-save {
+  background: var(--success);
+  border-color: #4ade80;
+  color: #ffffff;
+}
+
+.ann-btn-danger {
+  background: #7f1d1d;
+  border-color: #f87171;
+  color: #fecaca;
+}
+
+/* Nut chon mau ve bang class CSS thuan (khong dung inline style) */
+.ann-color-red {
+  border-left: 7px solid #ef4444;
+}
+.ann-color-red.active {
+  background: #dc2626;
+  border-color: #fca5a5;
+  color: #ffffff;
+}
+
+.ann-color-blue {
+  border-left: 7px solid #3b82f6;
+}
+.ann-color-blue.active {
+  background: #2563eb;
+  border-color: #93c5fd;
+  color: #ffffff;
+}
+
+.ann-color-orange {
+  border-left: 7px solid #f97316;
+}
+.ann-color-orange.active {
+  background: #ea580c;
+  border-color: #fdba74;
+  color: #ffffff;
+}
+
+.ann-divider {
+  width: 1px;
+  height: 26px;
+  background: #475569;
+  flex-shrink: 0;
+  margin: 0 2px;
+}
+
+.annotator-text-backdrop {
+  z-index: 1900;
+}
+
+#confirmModal {
+  z-index: 2100;
+}
+
 /* Giao dien May tinh & May tinh bang (>= 768px) */
 @media (min-width: 768px) {
   .header-inner {
@@ -1236,6 +1602,36 @@ textarea.form-control {
   .nav-label-desktop {
     display: inline;
   }
+
+  .nav-inner-6 .nav-tab {
+    font-size: 0.9rem;
+    padding: 9px 12px;
+  }
+
+  .score-entry-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  .score-table th {
+    font-size: 0.9rem;
+    padding: 12px 8px;
+  }
+
+  .score-table td {
+    padding: 10px 8px;
+  }
+
+  .score-chip-btn {
+    max-width: 76px;
+  }
+
+  .annotator-canvas-holder.zoom-100 { width: 100%; max-width: 920px; }
+  .annotator-canvas-holder.zoom-125 { width: 125%; max-width: 1150px; }
+  .annotator-canvas-holder.zoom-150 { width: 150%; max-width: 1380px; }
+  .annotator-canvas-holder.zoom-200 { width: 200%; max-width: 1840px; }
+  .annotator-canvas-holder.zoom-250 { width: 250%; max-width: 2300px; }
 
   .main-container {
     padding: 24px 20px 64px 20px;

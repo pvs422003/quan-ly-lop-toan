@@ -17,6 +17,7 @@ const {
 
 const authRoutes = require('./routes/authRoutes');
 const studentAdminRoutes = require('./routes/studentAdminRoutes');
+const scoreAdminRoutes = require('./routes/scoreAdminRoutes');
 const attendanceAdminRoutes = require('./routes/attendanceAdminRoutes');
 const homeworkAdminRoutes = require('./routes/homeworkAdminRoutes');
 const materialRoutes = require('./routes/materialRoutes');
@@ -122,6 +123,7 @@ app.get('/api/sync/version', authenticate, async (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/admin/students', studentAdminRoutes);
+app.use('/api/admin/scores', scoreAdminRoutes);
 app.use('/api/admin', attendanceAdminRoutes);
 app.use('/api/admin/homeworks', homeworkAdminRoutes);
 app.use('/api/materials', materialRoutes);

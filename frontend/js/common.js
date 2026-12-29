@@ -17,6 +17,35 @@
     7: 'Chủ Nhật'
   };
 
+  const SCORE_TYPES = [
+    { code: 'KTTX', label: 'Điểm KT thường xuyên' },
+    { code: 'KTGK1', label: 'KT thử GK1' },
+    { code: 'KTGK2', label: 'KT thử GK2' },
+    { code: 'KTCK1', label: 'KT thử CK1' },
+    { code: 'KTCK2', label: 'KT thử CK2' }
+  ];
+
+  const SCORE_TYPE_LABELS = {
+    KTTX: 'Điểm KT thường xuyên',
+    KTGK1: 'KT thử GK1',
+    KTGK2: 'KT thử GK2',
+    KTCK1: 'KT thử CK1',
+    KTCK2: 'KT thử CK2'
+  };
+
+  function formatScoreNumber(val) {
+    const num = Number(val);
+    if (Number.isNaN(num)) return String(val ?? '');
+    return Number(num.toFixed(2)).toString();
+  }
+
+  function buildVersionedImageUrl(url, versionStamp) {
+    if (!url) return '';
+    if (!versionStamp) return url;
+    const sep = url.includes('?') ? '&' : '?';
+    return `${url}${sep}v=${encodeURIComponent(String(versionStamp))}`;
+  }
+
   function getAuthToken() {
     return localStorage.getItem(TOKEN_KEY) || '';
   }
@@ -483,14 +512,14 @@
   }
 
   function syncBodyModalLock() {
-    const anyOpen = Array.from(document.querySelectorAll('.modal-backdrop, .lightbox-backdrop')).some(
-      (el) => !el.classList.contains('hidden')
-    );
+    const anyOpen = Array.from(
+      document.querySelectorAll('.modal-backdrop, .lightbox-backdrop, .annotator-backdrop')
+    ).some((el) => !el.classList.contains('hidden'));
     document.body.classList.toggle('modal-open', anyOpen);
   }
 
   function bindGlobalModals() {
-    const modalNodes = document.querySelectorAll('.modal-backdrop, .lightbox-backdrop');
+    const modalNodes = document.querySelectorAll('.modal-backdrop, .lightbox-backdrop, .annotator-backdrop');
     if (typeof MutationObserver !== 'undefined') {
       const observer = new MutationObserver((mutations) => {
         for (const m of mutations) {
@@ -636,6 +665,10 @@
 
   window.AppCommon = {
     DAY_NAMES,
+    SCORE_TYPES,
+    SCORE_TYPE_LABELS,
+    formatScoreNumber,
+    buildVersionedImageUrl,
     getAuthToken,
     getStoredUser,
     saveAuthSession,

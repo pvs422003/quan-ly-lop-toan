@@ -58,6 +58,21 @@ CREATE TABLE IF NOT EXISTS mock_scores (
   CONSTRAINT fk_mock_scores_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS student_scores (
+  id INT NOT NULL AUTO_INCREMENT,
+  student_id INT NOT NULL,
+  score_type ENUM('KTTX', 'KTGK1', 'KTGK2', 'KTCK1', 'KTCK2') NOT NULL,
+  score DECIMAL(4, 2) NOT NULL,
+  exam_date DATE NOT NULL,
+  note VARCHAR(255) NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_student_scores_lookup (student_id, score_type, exam_date),
+  KEY idx_student_scores_updated (updated_at),
+  CONSTRAINT fk_student_scores_student FOREIGN KEY (student_id) REFERENCES students (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS tuition_cycles (
   id INT NOT NULL AUTO_INCREMENT,
   student_id INT NOT NULL,
@@ -136,7 +151,11 @@ CREATE TABLE IF NOT EXISTS homework_submission_images (
   homework_target_id INT NOT NULL,
   image_url VARCHAR(500) NOT NULL,
   image_public_id VARCHAR(255) NOT NULL,
+  annotated_image_url VARCHAR(500) DEFAULT NULL,
+  annotated_public_id VARCHAR(255) DEFAULT NULL,
+  annotated_at DATETIME DEFAULT NULL,
   uploaded_at DATETIME NOT NULL,
+  updated_at DATETIME DEFAULT NULL,
   PRIMARY KEY (id),
   KEY idx_hw_images_target (homework_target_id),
   CONSTRAINT fk_hw_images_target FOREIGN KEY (homework_target_id) REFERENCES homework_targets (id) ON DELETE CASCADE

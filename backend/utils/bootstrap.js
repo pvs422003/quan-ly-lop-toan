@@ -97,6 +97,26 @@ async function runSchemaSql() {
     );
   }
 
+  // Bo sung an toan cac cot luu anh da cham BTVN neu CSDL cu chua co
+  const [hwImgCols] = await pool.query(
+    `SELECT COLUMN_NAME
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE()
+       AND TABLE_NAME = 'homework_submission_images'`
+  );
+  const hwImgColSet = new Set(hwImgCols.map((c) => String(c.COLUMN_NAME).toLowerCase()));
+  const extraHwCols = [
+    { name: 'annotated_image_url', ddl: 'ADD COLUMN annotated_image_url VARCHAR(500) DEFAULT NULL' },
+    { name: 'annotated_public_id', ddl: 'ADD COLUMN annotated_public_id VARCHAR(255) DEFAULT NULL' },
+    { name: 'annotated_at', ddl: 'ADD COLUMN annotated_at DATETIME DEFAULT NULL' },
+    { name: 'updated_at', ddl: 'ADD COLUMN updated_at DATETIME DEFAULT NULL' }
+  ];
+  for (const col of extraHwCols) {
+    if (!hwImgColSet.has(col.name)) {
+      await pool.query(`ALTER TABLE homework_submission_images ${col.ddl}`);
+    }
+  }
+
   await ensurePerformanceIndexes();
 }
 

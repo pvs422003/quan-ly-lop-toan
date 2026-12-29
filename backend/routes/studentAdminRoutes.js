@@ -386,7 +386,7 @@ router.delete('/:id', async (req, res) => {
         [studentId]
       ),
       pool.query(
-        `SELECT hsi.image_public_id
+        `SELECT hsi.image_public_id, hsi.annotated_public_id
          FROM homework_submission_images hsi
          INNER JOIN homework_targets ht ON ht.id = hsi.homework_target_id
          WHERE ht.student_id = ?`,
@@ -399,7 +399,7 @@ router.delete('/:id', async (req, res) => {
 
     const publicIds = [
       ...attImages.map((r) => r.image_public_id),
-      ...hwImages.map((r) => r.image_public_id)
+      ...hwImages.flatMap((r) => [r.image_public_id, r.annotated_public_id])
     ].filter(Boolean);
 
     Promise.allSettled(publicIds.map((pid) => deleteFromCloudinary(pid, 'image')));

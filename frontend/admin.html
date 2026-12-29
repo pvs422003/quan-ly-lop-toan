@@ -26,7 +26,7 @@
   </header>
 
   <nav class="nav-bar" aria-label="Điều hướng quản trị">
-    <div class="nav-inner nav-inner-5">
+    <div class="nav-inner nav-inner-6">
       <button type="button" class="nav-tab active" data-tab="calendar">
         <span class="nav-label-mobile">Lịch dạy</span>
         <span class="nav-label-desktop">Lịch dạy & Điểm danh</span>
@@ -38,6 +38,10 @@
       <button type="button" class="nav-tab" data-tab="students">
         <span class="nav-label-mobile">Học sinh</span>
         <span class="nav-label-desktop">Quản lý Học sinh</span>
+      </button>
+      <button type="button" class="nav-tab" data-tab="scores">
+        <span class="nav-label-mobile">Bảng điểm</span>
+        <span class="nav-label-desktop">Bảng điểm</span>
       </button>
       <button type="button" class="nav-tab" data-tab="homework">
         <span class="nav-label-mobile">BTVN</span>
@@ -134,6 +138,83 @@
       </div>
 
       <div id="studentsListContainer" class="student-grid"></div>
+    </section>
+
+    <!-- TAB 3B: BANG DIEM 5 COT (KTTX | KTGK1 | KTGK2 | KTCK1 | KTCK2) -->
+    <section id="tab-scores" class="tab-panel hidden">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Quản lý Bảng điểm học sinh</h2>
+          <p class="section-note">Nhập nhanh theo 3 bước và theo dõi bảng điểm 5 cột của từng học sinh (Múi giờ Việt Nam UTC+7).</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 class="card-title">Nhập điểm kiểm tra mới</h3>
+        <form id="adminScoreEntryForm">
+          <div class="score-entry-grid">
+            <div class="form-group">
+              <label class="form-label" for="scoreStudentSelect">1. Chọn Học sinh *</label>
+              <select id="scoreStudentSelect" class="form-control" required></select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="scoreTypeSelect">2. Chọn loại điểm *</label>
+              <select id="scoreTypeSelect" class="form-control" required>
+                <option value="KTTX">Điểm KT thường xuyên</option>
+                <option value="KTGK1">KT thử GK1</option>
+                <option value="KTGK2">KT thử GK2</option>
+                <option value="KTCK1">KT thử CK1</option>
+                <option value="KTCK2">KT thử CK2</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="scoreValueInput">3. Nhập điểm (0 - 10) *</label>
+              <input
+                type="text"
+                id="scoreValueInput"
+                class="form-control"
+                inputmode="decimal"
+                placeholder="Ví dụ: 8, 8.5 hoặc 7,25"
+                autocomplete="off"
+                required
+              >
+              <span class="form-hint">Hỗ trợ số nguyên hoặc thập phân dùng dấu chấm (.) hoặc dấu phẩy (,).</span>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="scoreDateInput">Ngày kiểm tra (mặc định hôm nay UTC+7)</label>
+              <input type="date" id="scoreDateInput" class="form-control">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="scoreNoteInput">Ghi chú ngắn (không bắt buộc)</label>
+            <input
+              type="text"
+              id="scoreNoteInput"
+              class="form-control"
+              maxlength="255"
+              placeholder="Ví dụ: Lần 1, Đề trường Lê Quý Đôn..."
+            >
+          </div>
+
+          <div class="btn-group">
+            <button type="submit" id="saveScoreBtn" class="btn btn-primary">Lưu điểm</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header-row">
+          <div>
+            <h3 id="adminScoreSelectedStudentLabel" class="card-title">Bảng điểm hiện tại của học sinh</h3>
+            <p class="card-meta">Bấm vào một con điểm bất kỳ trong bảng bên dưới để chỉnh sửa hoặc xóa.</p>
+          </div>
+        </div>
+        <div id="adminScoreTableContainer"></div>
+      </div>
     </section>
 
     <!-- TAB 4: QUAN LY BAI TAP VE NHA -->
@@ -663,9 +744,152 @@
     <img id="lightboxImage" class="lightbox-img" src="" alt="Ảnh phóng to">
   </div>
 
+  <!-- MODAL 9: SUA HOAC XOA 1 CON DIEM TRONG BANG DIEM -->
+  <div id="editScoreModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 id="editScoreModalTitle" class="modal-title">Chỉnh sửa điểm kiểm tra</h3>
+        <button type="button" id="closeEditScoreModalBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="editScoreForm">
+        <div class="modal-body">
+          <input type="hidden" id="editScoreIdInput">
+
+          <div class="form-group">
+            <label class="form-label" for="editScoreTypeSelect">Loại điểm *</label>
+            <select id="editScoreTypeSelect" class="form-control" required>
+              <option value="KTTX">Điểm KT thường xuyên</option>
+              <option value="KTGK1">KT thử GK1</option>
+              <option value="KTGK2">KT thử GK2</option>
+              <option value="KTCK1">KT thử CK1</option>
+              <option value="KTCK2">KT thử CK2</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="editScoreValueInput">Điểm số (0 - 10) *</label>
+            <input
+              type="text"
+              id="editScoreValueInput"
+              class="form-control"
+              inputmode="decimal"
+              placeholder="Ví dụ: 8.5"
+              autocomplete="off"
+              required
+            >
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="editScoreDateInput">Ngày kiểm tra (UTC+7)</label>
+            <input type="date" id="editScoreDateInput" class="form-control" required>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="editScoreNoteInput">Ghi chú ngắn</label>
+            <input
+              type="text"
+              id="editScoreNoteInput"
+              class="form-control"
+              maxlength="255"
+              placeholder="Ví dụ: Lần 1, Đề trường ABC..."
+            >
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="deleteScoreBtn" class="btn btn-danger">Xóa điểm này</button>
+          <button type="button" id="cancelEditScoreBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" id="submitEditScoreBtn" class="btn btn-primary">Lưu thay đổi</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 10: TRINH VE KHOANH VUNG LOI & GHI CHU TREN ANH BAI LAM BTVN -->
+  <div id="imageAnnotatorModal" class="annotator-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="annotator-topbar">
+      <div class="annotator-title-group">
+        <h3 id="annotatorModalTitle" class="annotator-title">Chấm / Vẽ trên ảnh bài làm</h3>
+      </div>
+      <div class="annotator-top-actions">
+        <button type="button" id="annModeDrawBtn" class="ann-btn active">Chế độ vẽ</button>
+        <button type="button" id="annModePanBtn" class="ann-btn">Phóng to / Di chuyển</button>
+        <button type="button" id="annZoomOutBtn" class="ann-btn">Thu nhỏ -</button>
+        <button type="button" id="annZoomResetBtn" class="ann-btn">100%</button>
+        <button type="button" id="annZoomInBtn" class="ann-btn">Phóng to +</button>
+        <button type="button" id="annSaveBtn" class="ann-btn ann-btn-save">Lưu ảnh đã chấm</button>
+        <button type="button" id="annCloseBtn" class="ann-btn">Đóng</button>
+      </div>
+    </div>
+
+    <div id="annotatorStage" class="annotator-stage">
+      <div id="annotatorCanvasHolder" class="annotator-canvas-holder zoom-100">
+        <canvas id="annotatorCanvas" class="annotator-canvas mode-draw"></canvas>
+      </div>
+    </div>
+
+    <div class="annotator-toolbar">
+      <div class="annotator-tool-row">
+        <button type="button" class="ann-btn active" data-ann-tool="pen">Bút vẽ</button>
+        <button type="button" class="ann-btn" data-ann-tool="ellipse">Khoanh tròn</button>
+        <button type="button" class="ann-btn" data-ann-tool="rect">Khung chữ nhật</button>
+        <button type="button" class="ann-btn" data-ann-tool="arrow">Mũi tên</button>
+        <button type="button" class="ann-btn" data-ann-tool="text">Ghi chú chữ</button>
+      </div>
+
+      <div class="annotator-tool-row">
+        <button type="button" class="ann-btn ann-color-red active" data-ann-color="red">Đỏ</button>
+        <button type="button" class="ann-btn ann-color-blue" data-ann-color="blue">Xanh dương</button>
+        <button type="button" class="ann-btn ann-color-orange" data-ann-color="orange">Cam</button>
+
+        <span class="ann-divider" aria-hidden="true"></span>
+
+        <button type="button" class="ann-btn" data-ann-width="thin">Mảnh</button>
+        <button type="button" class="ann-btn active" data-ann-width="medium">Vừa</button>
+        <button type="button" class="ann-btn" data-ann-width="thick">Dày</button>
+
+        <span class="ann-divider" aria-hidden="true"></span>
+
+        <button type="button" id="annUndoBtn" class="ann-btn">Hoàn tác</button>
+        <button type="button" id="annClearStrokesBtn" class="ann-btn ann-btn-danger">Xóa hết nét</button>
+        <button type="button" id="annResetOriginalBtn" class="ann-btn ann-btn-danger hidden">Về ảnh gốc</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 11: HOP THOAI NHAP GHI CHU CHU TIENG VIET LEN ANH BAI LAM -->
+  <div id="annotatorTextModal" class="modal-backdrop annotator-text-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <h3 class="modal-title">Nhập ghi chú chữ trên bài làm</h3>
+        <button type="button" id="annotatorTextCloseBtn" class="btn btn-secondary">Đóng</button>
+      </div>
+      <form id="annotatorTextForm">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="annotatorTextInput">Nội dung ghi chú tiếng Việt ngắn *</label>
+            <input
+              type="text"
+              id="annotatorTextInput"
+              class="form-control"
+              maxlength="140"
+              placeholder="Ví dụ: Chuyển vế quên đổi dấu, thiếu điều kiện x >= 0..."
+              required
+            >
+            <span class="form-hint">Chữ sẽ được đặt vào đúng vị trí vừa chạm với nền sáng viền màu dễ đọc.</span>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" id="annotatorTextCancelBtn" class="btn btn-secondary">Hủy</button>
+          <button type="submit" class="btn btn-primary">Chèn ghi chú lên ảnh</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script src="js/config.js"></script>
   <script src="js/common.js"></script>
   <script src="js/imageCompressor.js"></script>
+  <script src="js/annotator.js"></script>
   <script src="js/admin.js"></script>
 </body>
 </html>

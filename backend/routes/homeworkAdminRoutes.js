@@ -1,4 +1,5 @@
 const express = require('express');
+const { Readable } = require('stream');
 const pool = require('../config/db');
 const { authenticate, requireAdmin } = require('../middleware/auth');
 const { uploadSingleImage } = require('../middleware/upload');
@@ -31,7 +32,7 @@ function parseStudentIds(raw) {
     .filter((n) => Number.isInteger(n) && n > 0);
 }
 
-// Danh sach BTVN nhe: chi SELECT cac cot thong ke va tieu de, khong tra description hoac attachment_url
+// Danh sach BTVN nhe: chi SELECT cac cot thong ke va tieu de
 router.get('/', async (req, res) => {
   try {
     const [rows] = await pool.query(
@@ -70,7 +71,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Danh sach bai nop nhe cua hoc sinh (chi dem so luong anh, nap luoi danh sach anh khi giao vien bam mo)
+// Danh sach bai nop nhe cua hoc sinh (dem tong so anh va so anh da cham)
 router.get('/submissions', async (req, res) => {
   try {
     const homeworkId = req.query.homework_id ? Number(req.query.homework_id) : null;
@@ -91,7 +92,8 @@ router.get('/submissions', async (req, res) => {
         h.due_at,
         s.full_name AS student_name,
         s.grade AS student_grade,
-        COUNT(hsi.id) AS image_count
+        COUNT(hsi.id) AS image_count,
+        SUM(CASE WHEN hsi.annotated_image_url IS NOT NULL THEN 1 ELSE 0 END) AS annotated_count
       FROM homework_targets ht
       INNER JOIN homeworks h ON h.id = ht.homework_id
       INNER JOIN students s ON s.id = ht.student_id
@@ -132,7 +134,8 @@ router.get('/submissions', async (req, res) => {
     const [rows] = await pool.query(sql, params);
     const submissions = rows.map((r) => ({
       ...r,
-      image_count: Number(r.image_count || 0)
+      image_count: Number(r.image_count || 0),
+      annotated_count: Number(r.annotated_count || 0)
     }));
 
     return res.json({ submissions });
@@ -142,7 +145,7 @@ router.get('/submissions', async (req, res) => {
   }
 });
 
-// Chi tiet anh bai nop va de bai (nap luoi khi giao vien bam xem anh bai lam)
+// Chi tiet anh bai nop (bao gom anh goc va anh da khoanh loi / ghi chu)
 router.get('/submissions/:targetId', async (req, res) => {
   try {
     const targetId = Number(req.params.targetId);
@@ -170,7 +173,14 @@ router.get('/submissions/:targetId', async (req, res) => {
         [targetId]
       ),
       pool.query(
-        `SELECT id, homework_target_id, image_url, uploaded_at
+        `SELECT
+           id,
+           homework_target_id,
+           image_url,
+           annotated_image_url,
+           annotated_at,
+           uploaded_at,
+           updated_at
          FROM homework_submission_images
          WHERE homework_target_id = ?
          ORDER BY id ASC`,
@@ -191,6 +201,146 @@ router.get('/submissions/:targetId', async (req, res) => {
   } catch (error) {
     console.error('Loi tai chi tiet anh bai nop:', error);
     return res.status(500).json({ message: 'Không thể tải ảnh bài nộp của học sinh.' });
+  }
+});
+
+// Proxy tai anh an toan danh cho Admin de ve tren HTML5 Canvas khong bi loi tainted canvas (CORS)
+router.get('/submission-images/:imageId/proxy', async (req, res) => {
+  try {
+    const imageId = Number(req.params.imageId);
+    const sourceType = String(req.query.source || 'original').trim();
+
+    const [rows] = await pool.query(
+      'SELECT id, image_url, annotated_image_url FROM homework_submission_images WHERE id = ? LIMIT 1',
+      [imageId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy ảnh bài làm.' });
+    }
+
+    const rawUrl =
+      sourceType === 'annotated' && rows[0].annotated_image_url
+        ? rows[0].annotated_image_url
+        : rows[0].image_url;
+
+    const targetUrl = rawUrl.startsWith('/')
+      ? `http://127.0.0.1:${process.env.PORT || 3000}${rawUrl}`
+      : rawUrl;
+
+    const upstream = await fetch(targetUrl);
+    if (!upstream.ok || !upstream.body) {
+      return res.status(502).json({ message: 'Không thể nạp ảnh từ kho lưu trữ.' });
+    }
+
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/jpeg');
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    const len = upstream.headers.get('content-length');
+    if (len) res.setHeader('Content-Length', len);
+
+    Readable.fromWeb(upstream.body).pipe(res);
+  } catch (error) {
+    console.error('Loi proxy anh Canvas:', error);
+    if (!res.headersSent) {
+      return res.status(500).json({ message: 'Lỗi máy chủ khi nạp ảnh vào trình vẽ.' });
+    }
+  }
+});
+
+// Luu anh bai lam da khoanh loi & ghi chu (giu nguyen anh goc image_url cua hoc sinh, thay the an toan ban cham cu)
+router.post('/submission-images/:imageId/annotate', uploadSingleImage, async (req, res) => {
+  try {
+    const imageId = Number(req.params.imageId);
+    if (!Number.isInteger(imageId) || imageId <= 0) {
+      return res.status(400).json({ message: 'Mã ảnh bài nộp không hợp lệ.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ message: 'Không nhận được dữ liệu ảnh đã chấm để lưu.' });
+    }
+
+    const [rows] = await pool.query(
+      'SELECT id, homework_target_id, image_url, annotated_public_id FROM homework_submission_images WHERE id = ? LIMIT 1',
+      [imageId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy ảnh bài nộp của học sinh.' });
+    }
+
+    const existing = rows[0];
+    const uploaded = await uploadBufferToCloudinary(req.file.buffer, {
+      subFolder: 'bai_lam_da_cham',
+      resourceType: 'image'
+    });
+
+    const now = getVietnamNow();
+
+    await pool.query(
+      `UPDATE homework_submission_images
+       SET annotated_image_url = ?, annotated_public_id = ?, annotated_at = ?, updated_at = ?
+       WHERE id = ?`,
+      [uploaded.secureUrl, uploaded.publicId, now, now, imageId]
+    );
+
+    if (existing.annotated_public_id) {
+      deleteFromCloudinary(existing.annotated_public_id, 'image');
+    }
+
+    return res.json({
+      message: 'Đã lưu ảnh chấm bài thành công.',
+      image: {
+        id: imageId,
+        homework_target_id: existing.homework_target_id,
+        image_url: existing.image_url,
+        annotated_image_url: uploaded.secureUrl,
+        annotated_at: now,
+        updated_at: now
+      }
+    });
+  } catch (error) {
+    console.error('Loi luu anh da cham:', error);
+    return res.status(500).json({ message: error.message || 'Lỗi máy chủ khi lưu ảnh đã chấm.' });
+  }
+});
+
+// Xoa ban anh da cham de dua ve anh goc ban dau (khong xoa anh goc cua hoc sinh)
+router.delete('/submission-images/:imageId/annotate', async (req, res) => {
+  try {
+    const imageId = Number(req.params.imageId);
+    const [rows] = await pool.query(
+      'SELECT id, homework_target_id, image_url, annotated_public_id FROM homework_submission_images WHERE id = ? LIMIT 1',
+      [imageId]
+    );
+    if (rows.length === 0) {
+      return res.status(404).json({ message: 'Không tìm thấy ảnh bài nộp.' });
+    }
+
+    const existing = rows[0];
+    const now = getVietnamNow();
+
+    await pool.query(
+      `UPDATE homework_submission_images
+       SET annotated_image_url = NULL, annotated_public_id = NULL, annotated_at = NULL, updated_at = ?
+       WHERE id = ?`,
+      [now, imageId]
+    );
+
+    if (existing.annotated_public_id) {
+      await deleteFromCloudinary(existing.annotated_public_id, 'image');
+    }
+
+    return res.json({
+      message: 'Đã xóa bản chấm và khôi phục hiển thị ảnh bài làm gốc.',
+      image: {
+        id: imageId,
+        homework_target_id: existing.homework_target_id,
+        image_url: existing.image_url,
+        annotated_image_url: null,
+        annotated_at: null,
+        updated_at: now
+      }
+    });
+  } catch (error) {
+    console.error('Loi xoa ban cham anh:', error);
+    return res.status(500).json({ message: 'Lỗi máy chủ khi xóa bản chấm trên ảnh.' });
   }
 });
 
@@ -233,7 +383,7 @@ router.put('/submissions/:targetId/review', async (req, res) => {
   }
 });
 
-// Chi tiet 1 BTVN phia Admin (nap luoi description va attachment_url khi bam xem)
+// Chi tiet 1 BTVN phia Admin
 router.get('/:id', async (req, res) => {
   try {
     const homeworkId = Number(req.params.id);
@@ -254,7 +404,7 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-// Giao BTVN moi (dung bulk INSERT tranh N+1 query)
+// Giao BTVN moi
 router.post('/', uploadSingleImage, async (req, res) => {
   const conn = await pool.getConnection();
   let uploadedAttachment = null;
@@ -364,7 +514,7 @@ router.delete('/:id', async (req, res) => {
     }
 
     const [subImgs] = await pool.query(
-      `SELECT hsi.image_public_id
+      `SELECT hsi.image_public_id, hsi.annotated_public_id
        FROM homework_submission_images hsi
        INNER JOIN homework_targets ht ON ht.id = hsi.homework_target_id
        WHERE ht.homework_id = ?`,
@@ -375,7 +525,7 @@ router.delete('/:id', async (req, res) => {
 
     const allPublicIds = [
       hws[0].attachment_public_id,
-      ...subImgs.map((x) => x.image_public_id)
+      ...subImgs.flatMap((x) => [x.image_public_id, x.annotated_public_id])
     ].filter(Boolean);
 
     Promise.allSettled(allPublicIds.map((pid) => deleteFromCloudinary(pid, 'image')));

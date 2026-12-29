@@ -1,6 +1,10 @@
 (function initAdminDashboard() {
   const {
     DAY_NAMES,
+    SCORE_TYPES,
+    SCORE_TYPE_LABELS,
+    formatScoreNumber,
+    buildVersionedImageUrl,
     getAuthToken,
     getStoredUser,
     saveAuthSession,
@@ -52,7 +56,10 @@
     submissionsList: [],
     expandedSubmissionIds: new Set(),
     submissionImagesCache: new Map(),
+    adminOriginalViewImageIds: new Set(),
     commentDrafts: new Map(),
+    selectedScoreStudentId: '',
+    currentStudentScores: [],
     materialGrade: 6,
     materialsList: [],
     materialDetailCache: new Map(),
@@ -158,6 +165,10 @@
           await loadTuitionStats({ background: state.tuitionStudents.length > 0 });
         } else if (target === 'students') {
           await loadStudentsTab({ background: state.filteredStudents.length > 0 });
+        } else if (target === 'scores') {
+          await loadAllStudentsQuiet({ background: state.allStudents.length > 0 });
+          populateScoreStudentSelect();
+          await loadAdminStudentScores({ background: state.currentStudentScores.length > 0 });
         } else if (target === 'homework') {
           await Promise.all([
             loadAllStudentsQuiet({ background: state.allStudents.length > 0 }),
@@ -180,6 +191,7 @@
         onData: (data) => {
           state.allStudents = (data && data.students) || [];
           populateStudentFilterDropdowns();
+          populateScoreStudentSelect();
           const attModalOpen = !document.getElementById('attendanceModal').classList.contains('hidden');
           if (!attModalOpen) {
             populateAttendanceStudentSelect();
@@ -1094,7 +1106,8 @@
 
             <div class="btn-group">
               <button type="button" class="btn btn-primary js-quick-att-student" data-id="${st.id}">Điểm danh</button>
-              <button type="button" class="btn btn-secondary js-edit-student" data-id="${st.id}">Sửa hồ sơ / Điểm</button>
+              <button type="button" class="btn btn-secondary js-open-student-scores" data-id="${st.id}">Bảng điểm</button>
+              <button type="button" class="btn btn-secondary js-edit-student" data-id="${st.id}">Sửa hồ sơ</button>
               <button type="button" class="btn btn-secondary js-reset-student-pin" data-id="${st.id}" data-name="${escapeHtml(st.full_name)}" data-username="${escapeHtml(st.username)}">
                 Đặt lại mật mã
               </button>
@@ -1138,6 +1151,305 @@
     } catch (err) {
       if (!background) showToast(err.message, 'error');
     }
+  }
+
+  // =========================================================================
+  // 3B. QUAN LY BANG DIEM 5 COT (KTTX | KTGK1 | KTGK2 | KTCK1 | KTCK2)
+  // =========================================================================
+  function parseScoreDecimalInput(rawVal) {
+    if (rawVal === undefined || rawVal === null) return null;
+    const cleaned = String(rawVal).trim().replace(/,/g, '.');
+    if (!cleaned || !/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
+    const num = Number(cleaned);
+    if (!Number.isFinite(num) || num < 0 || num > 10) return null;
+    return Math.round(num * 100) / 100;
+  }
+
+  function populateScoreStudentSelect(preferredStudentId = '') {
+    const sel = document.getElementById('scoreStudentSelect');
+    if (!sel) return;
+
+    const dateInput = document.getElementById('scoreDateInput');
+    if (dateInput && !dateInput.value) {
+      dateInput.value = getVietnamNowParts().date;
+    }
+
+    if (state.allStudents.length === 0) {
+      state.selectedScoreStudentId = '';
+      sel.innerHTML = '<option value="">Chưa có học sinh nào (hãy thêm ở mục Học sinh)</option>';
+      return;
+    }
+
+    const candidate = preferredStudentId || state.selectedScoreStudentId || sel.value;
+    const matched = state.allStudents.find((s) => String(s.id) === String(candidate));
+    const chosenId = matched ? String(matched.id) : String(state.allStudents[0].id);
+    state.selectedScoreStudentId = chosenId;
+
+    sel.innerHTML = state.allStudents
+      .map(
+        (s) =>
+          `<option value="${s.id}" ${String(s.id) === chosenId ? 'selected' : ''}>${escapeHtml(
+            s.full_name
+          )} - Lớp ${s.grade}</option>`
+      )
+      .join('');
+  }
+
+  function renderAdminScoreTable() {
+    const labelEl = document.getElementById('adminScoreSelectedStudentLabel');
+    const container = document.getElementById('adminScoreTableContainer');
+    if (!container) return;
+
+    if (!state.selectedScoreStudentId || state.allStudents.length === 0) {
+      if (labelEl) labelEl.textContent = 'Bảng điểm hiện tại của học sinh';
+      container.innerHTML = '<div class="empty-state">Chưa có học sinh để hiển thị bảng điểm.</div>';
+      return;
+    }
+
+    const student = state.allStudents.find((s) => String(s.id) === String(state.selectedScoreStudentId));
+    if (labelEl && student) {
+      labelEl.textContent = `Bảng điểm hiện tại: ${student.full_name} - Lớp ${student.grade}`;
+    }
+
+    const grouped = {};
+    SCORE_TYPES.forEach((code) => {
+      grouped[code] = [];
+    });
+
+    state.currentStudentScores.forEach((row) => {
+      if (grouped[row.score_type]) {
+        grouped[row.score_type].push(row);
+      }
+    });
+
+    const headersHtml = SCORE_TYPES.map((code) => `<th scope="col">${escapeHtml(code)}</th>`).join('');
+    const cellsHtml = SCORE_TYPES.map((code) => {
+      const items = grouped[code];
+      if (!items || items.length === 0) {
+        return '<td><span class="score-empty-dash">-</span></td>';
+      }
+      const chips = items
+        .map((sc) => {
+          const displayScore = formatScoreNumber(sc.score);
+          const dateLabel = sc.exam_date ? formatVietnamDateDisplay(String(sc.exam_date).slice(0, 10)) : '';
+          const titleHint = `${SCORE_TYPE_LABELS[code] || code}: ${displayScore}${
+            dateLabel ? ' - Ngày ' + dateLabel : ''
+          }${sc.note ? ' (' + sc.note + ')' : ''}`;
+          return `
+            <button
+              type="button"
+              class="score-chip-btn js-admin-score-chip"
+              data-score-id="${sc.id}"
+              title="${escapeHtml(titleHint)}"
+            >
+              ${escapeHtml(displayScore)}
+            </button>
+          `;
+        })
+        .join('');
+      return `<td><div class="score-cell-stack">${chips}</div></td>`;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="score-table-wrap">
+        <table class="score-table" aria-label="Bảng điểm 5 cột của học sinh">
+          <thead>
+            <tr>${headersHtml}</tr>
+          </thead>
+          <tbody>
+            <tr>${cellsHtml}</tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  async function loadAdminStudentScores({ background = false } = {}) {
+    const container = document.getElementById('adminScoreTableContainer');
+    const studentId = state.selectedScoreStudentId;
+    if (!studentId) {
+      state.currentStudentScores = [];
+      renderAdminScoreTable();
+      return;
+    }
+
+    const cacheKey = `admin_scores_student_${studentId}`;
+    const endpoint = `/admin/scores?student_id=${encodeURIComponent(studentId)}`;
+
+    try {
+      await swrFetch({
+        cacheKey,
+        endpoint,
+        background,
+        onFirstLoadSkeleton: () => {
+          if (container) container.innerHTML = renderSkeletonBarsHtml(2);
+        },
+        onData: (data) => {
+          if (String(state.selectedScoreStudentId) !== String(studentId)) return;
+          state.currentStudentScores = (data && data.scores) || [];
+          renderAdminScoreTable();
+        }
+      });
+    } catch (err) {
+      if (!background) showToast(err.message, 'error');
+    }
+  }
+
+  async function refreshAfterScoreChange(studentId) {
+    invalidateSwrCache(`admin_scores_student_${studentId}`);
+    await loadAdminStudentScores({ background: true });
+    if (state.autoSync) state.autoSync.refreshBaseline();
+  }
+
+  async function submitAdminScoreForm(e) {
+    e.preventDefault();
+    const studentSel = document.getElementById('scoreStudentSelect');
+    const typeSel = document.getElementById('scoreTypeSelect');
+    const valInput = document.getElementById('scoreValueInput');
+    const dateInput = document.getElementById('scoreDateInput');
+    const noteInput = document.getElementById('scoreNoteInput');
+    const saveBtn = document.getElementById('saveScoreBtn');
+
+    const studentId = Number(studentSel.value);
+    const scoreType = typeSel.value;
+    const rawScore = valInput.value;
+    const parsedScore = parseScoreDecimalInput(rawScore);
+    const examDate = dateInput.value.trim() || getVietnamNowParts().date;
+    const note = noteInput.value.trim();
+
+    if (!studentId) {
+      showToast('Vui lòng chọn học sinh cần nhập điểm.', 'error');
+      return;
+    }
+    if (!SCORE_TYPES.includes(scoreType)) {
+      showToast('Loại điểm không hợp lệ.', 'error');
+      return;
+    }
+    if (parsedScore === null) {
+      showToast('Điểm kiểm tra phải nằm trong khoảng từ 0 đến 10 (tối đa 2 chữ số thập phân).', 'error');
+      valInput.focus();
+      return;
+    }
+
+    try {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Đang lưu điểm...';
+
+      const res = await apiRequest('/admin/scores', {
+        method: 'POST',
+        body: {
+          student_id: studentId,
+          score_type: scoreType,
+          score: parsedScore,
+          exam_date: examDate,
+          note
+        }
+      });
+
+      showToast(res.message || 'Đã lưu điểm kiểm tra.', 'success');
+      // Giu nguyen hoc sinh va loai diem dang chon de giao vien nhap lien tiep
+      state.selectedScoreStudentId = String(studentId);
+      valInput.value = '';
+      noteInput.value = '';
+      await refreshAfterScoreChange(studentId);
+      valInput.focus();
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Lưu điểm';
+    }
+  }
+
+  function openEditScoreModal(scoreId) {
+    const sc = state.currentStudentScores.find((item) => Number(item.id) === Number(scoreId));
+    if (!sc) return;
+
+    const student = state.allStudents.find((s) => String(s.id) === String(sc.student_id));
+    document.getElementById('editScoreModalTitle').textContent = student
+      ? `Sửa điểm: ${student.full_name} (Lớp ${student.grade})`
+      : 'Chỉnh sửa điểm kiểm tra';
+
+    document.getElementById('editScoreIdInput').value = String(sc.id);
+    document.getElementById('editScoreTypeSelect').value = sc.score_type;
+    document.getElementById('editScoreValueInput').value = formatScoreNumber(sc.score);
+    document.getElementById('editScoreDateInput').value = sc.exam_date
+      ? String(sc.exam_date).slice(0, 10)
+      : getVietnamNowParts().date;
+    document.getElementById('editScoreNoteInput').value = sc.note || '';
+
+    document.getElementById('editScoreModal').classList.remove('hidden');
+  }
+
+  function closeEditScoreModal() {
+    document.getElementById('editScoreModal').classList.add('hidden');
+  }
+
+  async function submitEditScoreForm(e) {
+    e.preventDefault();
+    const scoreId = Number(document.getElementById('editScoreIdInput').value);
+    const scoreType = document.getElementById('editScoreTypeSelect').value;
+    const rawVal = document.getElementById('editScoreValueInput').value;
+    const parsedScore = parseScoreDecimalInput(rawVal);
+    const examDate = document.getElementById('editScoreDateInput').value.trim() || getVietnamNowParts().date;
+    const note = document.getElementById('editScoreNoteInput').value.trim();
+    const submitBtn = document.getElementById('submitEditScoreBtn');
+
+    if (!scoreId) return;
+    if (!SCORE_TYPES.includes(scoreType)) {
+      showToast('Loại điểm không hợp lệ.', 'error');
+      return;
+    }
+    if (parsedScore === null) {
+      showToast('Điểm kiểm tra phải nằm trong khoảng từ 0 đến 10 (tối đa 2 chữ số thập phân).', 'error');
+      return;
+    }
+
+    try {
+      submitBtn.disabled = true;
+      const res = await apiRequest(`/admin/scores/${scoreId}`, {
+        method: 'PUT',
+        body: {
+          score_type: scoreType,
+          score: parsedScore,
+          exam_date: examDate,
+          note
+        }
+      });
+      showToast(res.message || 'Đã cập nhật điểm kiểm tra.', 'success');
+      closeEditScoreModal();
+      await refreshAfterScoreChange(state.selectedScoreStudentId);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      submitBtn.disabled = false;
+    }
+  }
+
+  function confirmDeleteCurrentScore() {
+    const scoreId = Number(document.getElementById('editScoreIdInput').value);
+    if (!scoreId) return;
+    const sc = state.currentStudentScores.find((item) => Number(item.id) === scoreId);
+    const scoreLabel = sc
+      ? `${formatScoreNumber(sc.score)} (${SCORE_TYPE_LABELS[sc.score_type] || sc.score_type})`
+      : 'này';
+
+    openConfirmDialog({
+      title: 'Xác nhận xóa điểm',
+      message: `Bạn có chắc chắn muốn xóa con điểm ${scoreLabel} khỏi bảng điểm của học sinh?`,
+      confirmText: 'Xóa điểm',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const res = await apiRequest(`/admin/scores/${scoreId}`, { method: 'DELETE' });
+          showToast(res.message || 'Đã xóa điểm kiểm tra.', 'success');
+          closeEditScoreModal();
+          await refreshAfterScoreChange(state.selectedScoreStudentId);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      }
+    });
   }
 
   // =========================================================================
@@ -1344,27 +1656,76 @@
     return '<span class="badge badge-danger">Chưa nộp</span>';
   }
 
-  function renderSubmissionImagesHtml(images, studentName, hwTitle) {
+  function renderSubmissionImagesHtml(images, studentName, hwTitle, targetId) {
     if (!images || images.length === 0) {
       return '<p class="card-meta">Học sinh chưa tải ảnh bài làm lên.</p>';
     }
     return `
-      <div class="thumb-grid">
+      <div class="sub-image-grid">
         ${images
-          .map(
-            (img, idx) => `
-              <div class="thumb-box">
+          .map((img, idx) => {
+            const hasAnnotated = Boolean(img.annotated_image_url);
+            const showOriginal = !hasAnnotated || state.adminOriginalViewImageIds.has(Number(img.id));
+            const annotatedVersionedUrl = hasAnnotated
+              ? buildVersionedImageUrl(img.annotated_image_url, img.updated_at || img.annotated_at)
+              : '';
+            const displayUrl = showOriginal ? img.image_url : annotatedVersionedUrl;
+            const versionLabel = hasAnnotated
+              ? showOriginal
+                ? 'Đang xem: Ảnh gốc'
+                : 'Đã có bản chấm'
+              : 'Ảnh gốc học sinh';
+            const badgeClass = hasAnnotated
+              ? showOriginal
+                ? 'badge-neutral'
+                : 'badge-success'
+              : 'badge-neutral';
+            const captionText = `${studentName} - ${hwTitle} (Ảnh ${idx + 1}${
+              hasAnnotated ? (showOriginal ? ' - Ảnh gốc' : ' - Ảnh đã chấm') : ''
+            })`;
+
+            return `
+              <div class="sub-image-card ${hasAnnotated ? 'is-annotated' : ''}">
                 <button
                   type="button"
-                  class="thumb-img-btn js-zoom-img"
-                  data-url="${escapeHtml(img.image_url)}"
-                  data-caption="${escapeHtml(studentName)} - ${escapeHtml(hwTitle)} (Ảnh ${idx + 1})"
+                  class="sub-image-preview-btn js-zoom-img"
+                  data-url="${escapeHtml(displayUrl)}"
+                  data-caption="${escapeHtml(captionText)}"
                 >
-                  <img class="thumb-img" src="${escapeHtml(img.image_url)}" alt="Ảnh bài làm ${idx + 1}" loading="lazy" decoding="async">
+                  <img
+                    class="sub-image-preview-el"
+                    src="${escapeHtml(displayUrl)}"
+                    alt="Ảnh bài làm ${idx + 1}"
+                    loading="lazy"
+                    decoding="async"
+                  >
                 </button>
+                <div class="sub-image-meta">
+                  <span class="badge ${badgeClass}">${versionLabel}</span>
+                  ${
+                    hasAnnotated
+                      ? `<button
+                           type="button"
+                           class="btn btn-secondary sub-image-btn js-toggle-admin-sub-img-ver"
+                           data-target-id="${targetId}"
+                           data-image-id="${img.id}"
+                         >
+                           ${showOriginal ? 'Xem ảnh đã chấm' : 'Xem ảnh gốc'}
+                         </button>`
+                      : ''
+                  }
+                  <button
+                    type="button"
+                    class="btn btn-primary sub-image-btn js-open-annotator"
+                    data-target-id="${targetId}"
+                    data-image-id="${img.id}"
+                  >
+                    Chấm / Vẽ trên ảnh
+                  </button>
+                </div>
               </div>
-            `
-          )
+            `;
+          })
           .join('')}
       </div>
     `;
@@ -1391,6 +1752,11 @@
         const draftVal = state.commentDrafts.has(tid)
           ? state.commentDrafts.get(tid)
           : sub.teacher_comment || '';
+        const annotatedCount = Number(sub.annotated_count || 0);
+        const annotatedBadgeHtml =
+          annotatedCount > 0
+            ? `<span class="badge badge-grade">Đã chấm ${annotatedCount}/${sub.image_count} ảnh</span>`
+            : '';
 
         const imagesSectionHtml =
           sub.image_count > 0
@@ -1402,7 +1768,7 @@
                    ${
                      isExpanded
                        ? cachedImgs
-                         ? renderSubmissionImagesHtml(cachedImgs, sub.student_name, sub.homework_title)
+                         ? renderSubmissionImagesHtml(cachedImgs, sub.student_name, sub.homework_title, tid)
                          : renderSkeletonCardsHtml(1)
                        : ''
                    }
@@ -1420,7 +1786,10 @@
                   Thời gian nộp: <strong>${sub.submitted_at ? escapeHtml(formatVietnamDateTimeDisplay(sub.submitted_at)) + ' (UTC+7)' : 'Chưa nộp'}</strong>
                 </p>
               </div>
-              ${getSubmissionBadgeHtml(sub.status)}
+              <div class="btn-group">
+                ${annotatedBadgeHtml}
+                ${getSubmissionBadgeHtml(sub.status)}
+              </div>
             </div>
 
             ${imagesSectionHtml}
@@ -1451,6 +1820,30 @@
       .join('');
   }
 
+  async function fetchAndRenderSubmissionImages(tid, showSkeleton = false) {
+    const wrap = document.getElementById(`admin-sub-imgs-${tid}`);
+    const subMeta = state.submissionsList.find((s) => Number(s.target_id) === tid);
+    const stName = subMeta ? subMeta.student_name : '';
+    const hwTitle = subMeta ? subMeta.homework_title : '';
+
+    try {
+      if (showSkeleton && wrap) {
+        wrap.innerHTML = renderSkeletonCardsHtml(1);
+      }
+      const data = await apiRequest(`/admin/homeworks/submissions/${tid}`);
+      const imgs = (data && data.submission && data.submission.images) || [];
+      state.submissionImagesCache.set(tid, imgs);
+      const liveWrap = document.getElementById(`admin-sub-imgs-${tid}`);
+      if (state.expandedSubmissionIds.has(tid) && liveWrap) {
+        liveWrap.innerHTML = renderSubmissionImagesHtml(imgs, stName, hwTitle, tid);
+      }
+    } catch (err) {
+      if (wrap && showSkeleton) {
+        wrap.innerHTML = `<p class="card-meta">${escapeHtml(err.message)}</p>`;
+      }
+    }
+  }
+
   async function toggleSubmissionImages(targetId, imageCount) {
     const tid = Number(targetId);
     const wrap = document.getElementById(`admin-sub-imgs-${tid}`);
@@ -1468,21 +1861,7 @@
     wrap.classList.remove('hidden');
     if (btn) btn.textContent = 'Ẩn ảnh bài nộp';
 
-    const subMeta = state.submissionsList.find((s) => Number(s.target_id) === tid);
-    const stName = subMeta ? subMeta.student_name : '';
-    const hwTitle = subMeta ? subMeta.homework_title : '';
-
-    try {
-      wrap.innerHTML = renderSkeletonCardsHtml(1);
-      const data = await apiRequest(`/admin/homeworks/submissions/${tid}`);
-      const imgs = (data && data.submission && data.submission.images) || [];
-      state.submissionImagesCache.set(tid, imgs);
-      if (state.expandedSubmissionIds.has(tid)) {
-        wrap.innerHTML = renderSubmissionImagesHtml(imgs, stName, hwTitle);
-      }
-    } catch (err) {
-      wrap.innerHTML = `<p class="card-meta">${escapeHtml(err.message)}</p>`;
-    }
+    await fetchAndRenderSubmissionImages(tid, true);
   }
 
   async function loadAdminSubmissions({ background = false } = {}) {
@@ -1511,8 +1890,14 @@
         },
         onData: (data) => {
           state.submissionsList = (data && data.submissions) || [];
-          state.submissionImagesCache.clear();
           renderAdminSubmissionsList();
+          // Dong bo ngam danh sach anh cho cac o bai nop giao vien dang mo xo xuong ma khong lam chop trang
+          const visibleIds = new Set(state.submissionsList.map((s) => Number(s.target_id)));
+          state.expandedSubmissionIds.forEach((tid) => {
+            if (visibleIds.has(tid)) {
+              fetchAndRenderSubmissionImages(tid, false);
+            }
+          });
         }
       });
     } catch (err) {
@@ -1803,6 +2188,17 @@
     const hideResetPinModal = () => document.getElementById('resetStudentPinModal').classList.add('hidden');
     document.getElementById('closeResetPinModalBtn').addEventListener('click', hideResetPinModal);
     document.getElementById('cancelResetPinBtn').addEventListener('click', hideResetPinModal);
+
+    // Bang diem 5 cot
+    document.getElementById('scoreStudentSelect').addEventListener('change', (e) => {
+      state.selectedScoreStudentId = e.target.value;
+      loadAdminStudentScores({ background: false });
+    });
+    document.getElementById('adminScoreEntryForm').addEventListener('submit', submitAdminScoreForm);
+    document.getElementById('closeEditScoreModalBtn').addEventListener('click', closeEditScoreModal);
+    document.getElementById('cancelEditScoreBtn').addEventListener('click', closeEditScoreModal);
+    document.getElementById('editScoreForm').addEventListener('submit', submitEditScoreForm);
+    document.getElementById('deleteScoreBtn').addEventListener('click', confirmDeleteCurrentScore);
     document.getElementById('resetStudentPinForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const studentId = document.getElementById('resetPinStudentIdInput').value;
@@ -1991,6 +2387,84 @@
       const toggleSubImgsBtn = e.target.closest('.js-toggle-sub-images');
       if (toggleSubImgsBtn) {
         await toggleSubmissionImages(toggleSubImgsBtn.dataset.targetId, toggleSubImgsBtn.dataset.count);
+        return;
+      }
+
+      const toggleAdminSubImgVerBtn = e.target.closest('.js-toggle-admin-sub-img-ver');
+      if (toggleAdminSubImgVerBtn) {
+        const tid = Number(toggleAdminSubImgVerBtn.dataset.targetId);
+        const imgId = Number(toggleAdminSubImgVerBtn.dataset.imageId);
+        if (state.adminOriginalViewImageIds.has(imgId)) {
+          state.adminOriginalViewImageIds.delete(imgId);
+        } else {
+          state.adminOriginalViewImageIds.add(imgId);
+        }
+        const cachedImgs = state.submissionImagesCache.get(tid);
+        const wrap = document.getElementById(`admin-sub-imgs-${tid}`);
+        const subMeta = state.submissionsList.find((s) => Number(s.target_id) === tid);
+        if (cachedImgs && wrap) {
+          wrap.innerHTML = renderSubmissionImagesHtml(
+            cachedImgs,
+            subMeta ? subMeta.student_name : '',
+            subMeta ? subMeta.homework_title : '',
+            tid
+          );
+        }
+        return;
+      }
+
+      const openAnnotatorBtn = e.target.closest('.js-open-annotator');
+      if (openAnnotatorBtn) {
+        const tid = Number(openAnnotatorBtn.dataset.targetId);
+        const imgId = Number(openAnnotatorBtn.dataset.imageId);
+        const cachedImgs = state.submissionImagesCache.get(tid) || [];
+        const imgRecord = cachedImgs.find((x) => Number(x.id) === imgId);
+        if (!imgRecord || !window.HomeworkAnnotator) return;
+        const subMeta = state.submissionsList.find((s) => Number(s.target_id) === tid);
+
+        await window.HomeworkAnnotator.openAnnotator({
+          imageRecord: imgRecord,
+          studentName: subMeta ? subMeta.student_name : '',
+          homeworkTitle: subMeta ? subMeta.homework_title : '',
+          onSaved: async (updatedImg) => {
+            state.adminOriginalViewImageIds.delete(imgId);
+            if (updatedImg) {
+              const list = state.submissionImagesCache.get(tid) || [];
+              const nextList = list.map((item) =>
+                Number(item.id) === Number(updatedImg.id) ? { ...item, ...updatedImg } : item
+              );
+              state.submissionImagesCache.set(tid, nextList);
+              const wrap = document.getElementById(`admin-sub-imgs-${tid}`);
+              if (wrap && state.expandedSubmissionIds.has(tid)) {
+                wrap.innerHTML = renderSubmissionImagesHtml(
+                  nextList,
+                  subMeta ? subMeta.student_name : '',
+                  subMeta ? subMeta.homework_title : '',
+                  tid
+                );
+              }
+            }
+            invalidateSwrCache('admin_submissions_');
+            await loadAdminSubmissions({ background: true });
+            if (state.autoSync) state.autoSync.refreshBaseline();
+          }
+        });
+        return;
+      }
+
+      const scoreChipBtn = e.target.closest('.js-admin-score-chip');
+      if (scoreChipBtn) {
+        openEditScoreModal(scoreChipBtn.dataset.scoreId);
+        return;
+      }
+
+      const openStScoresBtn = e.target.closest('.js-open-student-scores');
+      if (openStScoresBtn) {
+        state.selectedScoreStudentId = String(openStScoresBtn.dataset.id);
+        const scoreTabBtn = document.querySelector('.nav-tab[data-tab="scores"]');
+        if (scoreTabBtn) {
+          scoreTabBtn.click();
+        }
         return;
       }
 
@@ -2288,6 +2762,12 @@
               tasks.push(loadCalendarData({ background: true }));
             } else if (state.activeTab === 'tuition') {
               tasks.push(loadTuitionStats({ background: true }));
+            }
+          }
+          if (changedScopes.includes('scores')) {
+            invalidateSwrCache('admin_scores_');
+            if (state.activeTab === 'scores') {
+              tasks.push(loadAdminStudentScores({ background: true }));
             }
           }
           if (changedScopes.includes('homeworks')) {
