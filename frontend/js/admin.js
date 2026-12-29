@@ -1212,8 +1212,8 @@
     }
 
     const grouped = {};
-    SCORE_TYPES.forEach((code) => {
-      grouped[code] = [];
+    SCORE_TYPES.forEach((t) => {
+      grouped[t.code] = [];
     });
 
     state.currentStudentScores.forEach((row) => {
@@ -1222,8 +1222,9 @@
       }
     });
 
-    const headersHtml = SCORE_TYPES.map((code) => `<th scope="col">${escapeHtml(code)}</th>`).join('');
-    const cellsHtml = SCORE_TYPES.map((code) => {
+    const headersHtml = SCORE_TYPES.map((t) => `<th scope="col">${escapeHtml(t.code)}</th>`).join('');
+    const cellsHtml = SCORE_TYPES.map((t) => {
+      const code = t.code;
       const items = grouped[code];
       if (!items || items.length === 0) {
         return '<td><span class="score-empty-dash">-</span></td>';
@@ -1321,7 +1322,7 @@
       showToast('Vui lòng chọn học sinh cần nhập điểm.', 'error');
       return;
     }
-    if (!SCORE_TYPES.includes(scoreType)) {
+    if (!SCORE_TYPE_LABELS[scoreType]) {
       showToast('Loại điểm không hợp lệ.', 'error');
       return;
     }
@@ -1396,7 +1397,7 @@
     const submitBtn = document.getElementById('submitEditScoreBtn');
 
     if (!scoreId) return;
-    if (!SCORE_TYPES.includes(scoreType)) {
+    if (!SCORE_TYPE_LABELS[scoreType]) {
       showToast('Loại điểm không hợp lệ.', 'error');
       return;
     }
