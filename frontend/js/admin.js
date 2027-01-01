@@ -49,8 +49,7 @@
     attCompressedFile: null,
     attPreviewUrl: '',
     attRemoveExistingImage: false,
-    hwCompressedAttachFile: null,
-    hwAttachPreviewUrl: '',
+    hwStagedAttachments: [],
     homeworksList: [],
     hwDetailCache: new Map(),
     submissionsList: [],
@@ -1454,15 +1453,66 @@
   }
 
   // =========================================================================
-  // 4. QUAN LY BAI TAP VE NHA (BTVN) - NAP LUOI ANH CHI TIET & GIU NHAP DO
+  // 4. QUAN LY BAI TAP VE NHA (BTVN) - HO TRO NHIEU ANH DE BAI & NAP LUOI
   // =========================================================================
-  function clearHwAttachment() {
-    if (state.hwAttachPreviewUrl) {
-      URL.revokeObjectURL(state.hwAttachPreviewUrl);
+  const MAX_HW_ATTACHMENTS = 10;
+
+  function renderHwAttachPreviews() {
+    const countEl = document.getElementById('hwAttachCount');
+    const boxEl = document.getElementById('hwAttachPreviewBox');
+    const gridEl = document.getElementById('hwAttachPreviewGrid');
+
+    if (countEl) countEl.textContent = String(state.hwStagedAttachments.length);
+    if (!boxEl || !gridEl) return;
+
+    if (state.hwStagedAttachments.length === 0) {
+      gridEl.innerHTML = '';
+      boxEl.classList.add('hidden');
+      return;
     }
-    state.hwCompressedAttachFile = null;
-    state.hwAttachPreviewUrl = '';
-    document.getElementById('hwAttachPreviewBox').classList.add('hidden');
+
+    boxEl.classList.remove('hidden');
+    gridEl.innerHTML = state.hwStagedAttachments
+      .map(
+        (item, idx) => `
+          <div class="thumb-box">
+            <button
+              type="button"
+              class="thumb-img-btn js-zoom-img"
+              data-url="${escapeHtml(item.previewUrl)}"
+              data-caption="Ảnh đề bài dự kiến (${idx + 1}/${state.hwStagedAttachments.length})"
+            >
+              <img class="thumb-img" src="${escapeHtml(item.previewUrl)}" alt="Ảnh đề bài ${idx + 1}">
+            </button>
+            <button
+              type="button"
+              class="thumb-delete-btn js-remove-hw-staged-attach"
+              data-index="${idx}"
+            >
+              Xóa ảnh ${idx + 1}
+            </button>
+          </div>
+        `
+      )
+      .join('');
+  }
+
+  function clearHwAttachment() {
+    for (const item of state.hwStagedAttachments) {
+      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+    }
+    state.hwStagedAttachments = [];
+    renderHwAttachPreviews();
+  }
+
+  function removeHwStagedAttachmentAt(idx) {
+    const i = Number(idx);
+    if (i < 0 || i >= state.hwStagedAttachments.length) return;
+    const removed = state.hwStagedAttachments.splice(i, 1)[0];
+    if (removed && removed.previewUrl) {
+      URL.revokeObjectURL(removed.previewUrl);
+    }
+    renderHwAttachPreviews();
   }
 
   function openCreateHomeworkModal() {
@@ -1508,17 +1558,39 @@
     document.getElementById('createHomeworkModal').classList.add('hidden');
   }
 
-  async function handleHwAttachFile(fileList) {
+  async function handleHwAttachFiles(fileList) {
     if (!fileList || fileList.length === 0) return;
-    try {
-      const compressed = await compressImageFile(fileList[0], { maxSide: 1280, quality: 0.78 });
-      if (state.hwAttachPreviewUrl) URL.revokeObjectURL(state.hwAttachPreviewUrl);
-      state.hwCompressedAttachFile = compressed;
-      state.hwAttachPreviewUrl = URL.createObjectURL(compressed);
-      document.getElementById('hwAttachPreviewImg').src = state.hwAttachPreviewUrl;
-      document.getElementById('hwAttachPreviewBox').classList.remove('hidden');
-    } catch (err) {
-      showToast(err.message, 'error');
+
+    const remainingSlots = MAX_HW_ATTACHMENTS - state.hwStagedAttachments.length;
+    if (remainingSlots <= 0) {
+      showToast(`Mỗi bài tập chỉ đính kèm tối đa ${MAX_HW_ATTACHMENTS} ảnh đề bài.`, 'error');
+      return;
+    }
+
+    const picked = Array.from(fileList);
+    if (picked.length > remainingSlots) {
+      showToast(`Chỉ thêm được tối đa ${remainingSlots} ảnh nữa (giới hạn ${MAX_HW_ATTACHMENTS} ảnh/bài).`, 'info');
+    }
+
+    const toProcess = picked.slice(0, remainingSlots);
+    let addedCount = 0;
+
+    for (const rawFile of toProcess) {
+      try {
+        const compressed = await compressImageFile(rawFile, { maxSide: 1280, quality: 0.78 });
+        state.hwStagedAttachments.push({
+          file: compressed,
+          previewUrl: URL.createObjectURL(compressed)
+        });
+        addedCount += 1;
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    if (addedCount > 0) {
+      renderHwAttachPreviews();
+      showToast(`Đã thêm ${addedCount} ảnh đề bài (tổng ${state.hwStagedAttachments.length}/${MAX_HW_ATTACHMENTS} ảnh).`, 'success');
     }
   }
 
@@ -1560,12 +1632,14 @@
       formData.append('student_ids', JSON.stringify(checkedIds));
     }
 
-    if (state.hwCompressedAttachFile) {
-      formData.append('image', state.hwCompressedAttachFile);
+    for (const item of state.hwStagedAttachments) {
+      formData.append('images', item.file);
     }
 
     try {
       submitBtn.disabled = true;
+      submitBtn.textContent =
+        state.hwStagedAttachments.length > 0 ? 'Đang tải ảnh & giao bài...' : 'Đang giao bài...';
       const res = await apiRequest('/admin/homeworks', {
         method: 'POST',
         body: formData
@@ -1577,6 +1651,7 @@
       showToast(err.message, 'error');
     } finally {
       submitBtn.disabled = false;
+      submitBtn.textContent = 'Giao bài tập';
     }
   }
 
@@ -1604,6 +1679,7 @@
       .map((h) => {
         const scopeLabel =
           h.target_type === 'grade' ? `Khối Lớp ${h.target_grade}` : 'Nhóm học sinh chọn riêng';
+        const attCount = Number(h.attachment_count || (h.has_attachment ? 1 : 0));
         return `
           <div class="card">
             <div class="card-header-row">
@@ -1620,8 +1696,10 @@
             <div class="btn-group">
               <button type="button" class="btn btn-secondary js-filter-by-hw" data-id="${h.id}">Xem bài nộp đợt này</button>
               ${
-                h.has_attachment
-                  ? `<button type="button" class="btn btn-secondary js-preview-hw-attachment" data-id="${h.id}" data-title="${escapeHtml(h.title)}">Xem ảnh đề</button>`
+                attCount > 0
+                  ? `<button type="button" class="btn btn-secondary js-preview-hw-attachment" data-id="${h.id}" data-title="${escapeHtml(h.title)}">${
+                      attCount > 1 ? `Xem ảnh đề (${attCount} ảnh)` : 'Xem ảnh đề'
+                    }</button>`
                   : ''
               }
               <button type="button" class="btn btn-danger-outline js-delete-hw" data-id="${h.id}" data-title="${escapeHtml(h.title)}">Xóa BTVN</button>
@@ -2008,21 +2086,60 @@
     }
   }
 
+  function showHomeworkAttachmentsPreview(homeworkObj, fallbackTitle) {
+    const titleText = (homeworkObj && homeworkObj.title) || fallbackTitle || 'Bài tập về nhà';
+    const list =
+      homeworkObj && Array.isArray(homeworkObj.attachments) && homeworkObj.attachments.length > 0
+        ? homeworkObj.attachments
+        : homeworkObj && homeworkObj.attachment_url
+          ? [{ id: 0, image_url: homeworkObj.attachment_url }]
+          : [];
+
+    if (list.length === 0) {
+      showToast('Bài tập này không có ảnh đề bài đính kèm.', 'info');
+      return;
+    }
+
+    if (list.length === 1) {
+      openImageLightbox(list[0].image_url, `Ảnh đề: ${titleText}`);
+      return;
+    }
+
+    document.getElementById('hwAttachmentsModalTitle').textContent = `Ảnh đề bài (${list.length} ảnh): ${titleText}`;
+    document.getElementById('hwAttachmentsModalGrid').innerHTML = list
+      .map(
+        (att, idx) => `
+          <div class="thumb-box">
+            <button
+              type="button"
+              class="thumb-img-btn js-zoom-img"
+              data-url="${escapeHtml(att.image_url)}"
+              data-caption="Ảnh đề ${idx + 1}/${list.length}: ${escapeHtml(titleText)}"
+            >
+              <img class="thumb-img" src="${escapeHtml(att.image_url)}" alt="Ảnh đề ${idx + 1}" loading="lazy" decoding="async">
+            </button>
+          </div>
+        `
+      )
+      .join('');
+    document.getElementById('hwAttachmentsModal').classList.remove('hidden');
+  }
+
   async function previewAdminHomeworkAttachment(homeworkId, titleText, btnEl) {
     const id = Number(homeworkId);
     if (state.hwDetailCache.has(id)) {
       const cached = state.hwDetailCache.get(id);
-      if (cached && cached.attachment_url) {
-        openImageLightbox(cached.attachment_url, `Ảnh đề: ${titleText}`);
+      if (cached) {
+        showHomeworkAttachmentsPreview(cached, titleText);
         return;
       }
     }
     try {
       if (btnEl) btnEl.disabled = true;
       const data = await apiRequest(`/admin/homeworks/${id}`);
-      if (data && data.homework && data.homework.attachment_url) {
+      if (data && data.homework) {
         state.hwDetailCache.set(id, data.homework);
-        openImageLightbox(data.homework.attachment_url, `Ảnh đề: ${titleText}`);
+        showHomeworkAttachmentsPreview(data.homework, titleText);
       }
     } catch (err) {
       showToast(err.message, 'error');
@@ -2246,9 +2363,13 @@
       hwGal.value = '';
       hwGal.click();
     });
-    hwCam.addEventListener('change', (e) => handleHwAttachFile(e.target.files));
-    hwGal.addEventListener('change', (e) => handleHwAttachFile(e.target.files));
+    hwCam.addEventListener('change', (e) => handleHwAttachFiles(e.target.files));
+    hwGal.addEventListener('change', (e) => handleHwAttachFiles(e.target.files));
     document.getElementById('hwRemoveAttachBtn').addEventListener('click', clearHwAttachment);
+
+    const hideHwAttachmentsModal = () => document.getElementById('hwAttachmentsModal').classList.add('hidden');
+    document.getElementById('closeHwAttachmentsModalBtn').addEventListener('click', hideHwAttachmentsModal);
+    document.getElementById('closeHwAttachmentsFooterBtn').addEventListener('click', hideHwAttachmentsModal);
 
     document.getElementById('createHomeworkForm').addEventListener('submit', submitCreateHomework);
     document.getElementById('applySubmissionFilterBtn').addEventListener('click', () => loadAdminSubmissions());
@@ -2382,6 +2503,12 @@
       const previewHwBtn = e.target.closest('.js-preview-hw-attachment');
       if (previewHwBtn) {
         await previewAdminHomeworkAttachment(previewHwBtn.dataset.id, previewHwBtn.dataset.title, previewHwBtn);
+        return;
+      }
+
+      const removeStagedHwAttachBtn = e.target.closest('.js-remove-hw-staged-attach');
+      if (removeStagedHwAttachBtn) {
+        removeHwStagedAttachmentAt(removeStagedHwAttachBtn.dataset.index);
         return;
       }
 

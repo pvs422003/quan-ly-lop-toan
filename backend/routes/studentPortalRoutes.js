@@ -144,13 +144,13 @@ router.get('/homeworks', async (req, res) => {
   }
 });
 
-// Chi tiet 1 BTVN (bao gom anh goc va anh da cham cua dung studentId dang dang nhap)
+// Chi tiet 1 BTVN (bao gom danh sach anh de bai, anh bai lam goc va anh da cham cua dung studentId)
 router.get('/homeworks/:targetId', async (req, res) => {
   try {
     const studentId = req.user.studentId;
     const targetId = Number(req.params.targetId);
 
-    const [[targets], [images]] = await Promise.all([
+    const [[targets], [attachmentRows], [images]] = await Promise.all([
       pool.query(
         `SELECT
            ht.id AS target_id,
@@ -169,6 +169,14 @@ router.get('/homeworks/:targetId', async (req, res) => {
          INNER JOIN homeworks h ON h.id = ht.homework_id
          WHERE ht.id = ? AND ht.student_id = ?
          LIMIT 1`,
+        [targetId, studentId]
+      ),
+      pool.query(
+        `SELECT ha.id, ha.image_url, ha.created_at
+         FROM homework_attachments ha
+         INNER JOIN homework_targets ht ON ht.homework_id = ha.homework_id
+         WHERE ht.id = ? AND ht.student_id = ?
+         ORDER BY ha.id ASC`,
         [targetId, studentId]
       ),
       pool.query(
@@ -192,9 +200,18 @@ router.get('/homeworks/:targetId', async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy bài tập được giao cho tài khoản của bạn.' });
     }
 
+    const hwRow = targets[0];
+    const attachments =
+      attachmentRows.length > 0
+        ? attachmentRows
+        : hwRow.attachment_url
+          ? [{ id: 0, image_url: hwRow.attachment_url, created_at: hwRow.created_at }]
+          : [];
+
     return res.json({
       homework: {
-        ...targets[0],
+        ...hwRow,
+        attachments,
         images
       }
     });

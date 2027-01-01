@@ -128,6 +128,17 @@ CREATE TABLE IF NOT EXISTS homeworks (
   KEY idx_homeworks_grade (target_grade)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS homework_attachments (
+  id INT NOT NULL AUTO_INCREMENT,
+  homework_id INT NOT NULL,
+  image_url VARCHAR(500) NOT NULL,
+  image_public_id VARCHAR(255) NOT NULL,
+  created_at DATETIME NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_hw_attachments_homework (homework_id),
+  CONSTRAINT fk_hw_attachments_homework FOREIGN KEY (homework_id) REFERENCES homeworks (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS homework_targets (
   id INT NOT NULL AUTO_INCREMENT,
   homework_id INT NOT NULL,

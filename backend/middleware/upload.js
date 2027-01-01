@@ -53,6 +53,25 @@ const uploadSingleImage = multer({
   }
 }).single('image');
 
+const uploadHomeworkAttachments = multer({
+  storage: memoryStorage,
+  limits: {
+    fileSize: MAX_IMAGE_BYTES,
+    files: 10
+  },
+  fileFilter: (req, file, cb) => {
+    const cleanName = decodeOriginalFilename(file.originalname);
+    const ext = path.extname(cleanName).toLowerCase();
+    const mime = (file.mimetype || '').toLowerCase();
+
+    if (!ALLOWED_IMAGE_EXTS.has(ext) || !ALLOWED_IMAGE_MIMES.has(mime)) {
+      return cb(new Error('Ảnh đề bài chỉ chấp nhận định dạng .jpg, .jpeg, .png hoặc .webp (tối đa 5 MB/ảnh).'));
+    }
+    file.decodedName = cleanName;
+    cb(null, true);
+  }
+}).array('images', 10);
+
 const uploadHomeworkSubmissionImages = multer({
   storage: memoryStorage,
   limits: {
@@ -126,7 +145,7 @@ function wrapMulter(multerMiddleware) {
         }
         if (err.code === 'LIMIT_FILE_COUNT') {
           return res.status(400).json({
-            message: 'Mỗi lần nộp tối đa 10 ảnh bài làm.'
+            message: 'Mỗi lần tải lên tối đa 10 ảnh.'
           });
         }
         return res.status(400).json({ message: `Lỗi tải tệp: ${err.message}` });
@@ -142,6 +161,7 @@ module.exports = {
   MAX_DOC_BYTES,
   decodeOriginalFilename,
   uploadSingleImage: wrapMulter(uploadSingleImage),
+  uploadHomeworkAttachments: wrapMulter(uploadHomeworkAttachments),
   uploadHomeworkSubmissionImages: wrapMulter(uploadHomeworkSubmissionImages),
   uploadMaterialFile: [wrapMulter(uploadMaterialFile), validateMaterialSize]
 };

@@ -531,18 +531,37 @@
   function buildHomeworkDetailBodyHtml(hwDetail) {
     const canEditSubmission = hwDetail.status !== 'reviewed';
 
-    const problemImgHtml = hwDetail.attachment_url
-      ? `<div class="form-group">
-           <span class="form-label">Ảnh đề bài đính kèm (bấm để phóng to):</span>
-           <div class="thumb-grid">
-             <div class="thumb-box">
-               <button type="button" class="thumb-img-btn js-zoom-img" data-url="${escapeHtml(hwDetail.attachment_url)}" data-caption="Đề bài: ${escapeHtml(hwDetail.title)}">
-                 <img class="thumb-img" src="${escapeHtml(hwDetail.attachment_url)}" alt="Ảnh đề bài" loading="lazy" decoding="async">
-               </button>
+    const problemAttachments =
+      Array.isArray(hwDetail.attachments) && hwDetail.attachments.length > 0
+        ? hwDetail.attachments
+        : hwDetail.attachment_url
+          ? [{ id: 0, image_url: hwDetail.attachment_url }]
+          : [];
+
+    const problemImgHtml =
+      problemAttachments.length > 0
+        ? `<div class="form-group">
+             <span class="form-label">Ảnh đề bài đính kèm (${problemAttachments.length} ảnh - bấm để phóng to):</span>
+             <div class="thumb-grid">
+               ${problemAttachments
+                 .map(
+                   (att, idx) => `
+                     <div class="thumb-box">
+                       <button
+                         type="button"
+                         class="thumb-img-btn js-zoom-img"
+                         data-url="${escapeHtml(att.image_url)}"
+                         data-caption="Đề bài: ${escapeHtml(hwDetail.title)} (${idx + 1}/${problemAttachments.length})"
+                       >
+                         <img class="thumb-img" src="${escapeHtml(att.image_url)}" alt="Ảnh đề bài ${idx + 1}" loading="lazy" decoding="async">
+                       </button>
+                     </div>
+                   `
+                 )
+                 .join('')}
              </div>
-           </div>
-         </div>`
-      : '';
+           </div>`
+        : '';
 
     const submittedImgsHtml =
       hwDetail.images && hwDetail.images.length > 0

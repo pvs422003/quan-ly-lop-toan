@@ -2,7 +2,7 @@ const express = require('express');
 const { Readable } = require('stream');
 const pool = require('../config/db');
 const { authenticate, requireAdmin } = require('../middleware/auth');
-const { uploadSingleImage } = require('../middleware/upload');
+const { uploadSingleImage, uploadHomeworkAttachments } = require('../middleware/upload');
 const { uploadBufferToCloudinary, deleteFromCloudinary } = require('../config/cloudinary');
 const { getVietnamNow, normalizeVietnamDateTime } = require('../utils/time');
 
@@ -42,7 +42,8 @@ router.get('/', async (req, res) => {
          h.due_at,
          h.target_type,
          h.target_grade,
-         (h.attachment_url IS NOT NULL) AS has_attachment,
+         (h.attachment_url IS NOT NULL) AS legacy_has_attachment,
+         COALESCE(ha.attachment_count, 0) AS table_attachment_count,
          h.created_at,
          h.updated_at,
          COUNT(ht.id) AS total_assigned,
@@ -50,20 +51,36 @@ router.get('/', async (req, res) => {
          SUM(CASE WHEN ht.status = 'submitted' THEN 1 ELSE 0 END) AS submitted_count,
          SUM(CASE WHEN ht.status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed_count
        FROM homeworks h
+       LEFT JOIN (
+         SELECT homework_id, COUNT(*) AS attachment_count
+         FROM homework_attachments
+         GROUP BY homework_id
+       ) ha ON ha.homework_id = h.id
        LEFT JOIN homework_targets ht ON ht.homework_id = h.id
-       GROUP BY h.id
+       GROUP BY h.id, ha.attachment_count
        ORDER BY h.created_at DESC, h.id DESC`
     );
 
     return res.json({
-      homeworks: rows.map((r) => ({
-        ...r,
-        has_attachment: Boolean(r.has_attachment),
-        total_assigned: Number(r.total_assigned || 0),
-        pending_count: Number(r.pending_count || 0),
-        submitted_count: Number(r.submitted_count || 0),
-        reviewed_count: Number(r.reviewed_count || 0)
-      }))
+      homeworks: rows.map((r) => {
+        const tableCount = Number(r.table_attachment_count || 0);
+        const attachmentCount = tableCount > 0 ? tableCount : r.legacy_has_attachment ? 1 : 0;
+        return {
+          id: r.id,
+          title: r.title,
+          due_at: r.due_at,
+          target_type: r.target_type,
+          target_grade: r.target_grade,
+          has_attachment: attachmentCount > 0,
+          attachment_count: attachmentCount,
+          created_at: r.created_at,
+          updated_at: r.updated_at,
+          total_assigned: Number(r.total_assigned || 0),
+          pending_count: Number(r.pending_count || 0),
+          submitted_count: Number(r.submitted_count || 0),
+          reviewed_count: Number(r.reviewed_count || 0)
+        };
+      })
     });
   } catch (error) {
     console.error('Loi lay danh sach BTVN:', error);
@@ -383,31 +400,55 @@ router.put('/submissions/:targetId/review', async (req, res) => {
   }
 });
 
-// Chi tiet 1 BTVN phia Admin
+// Chi tiet 1 BTVN phia Admin (bao gom danh sach nhieu anh de bai dinh kem)
 router.get('/:id', async (req, res) => {
   try {
     const homeworkId = Number(req.params.id);
-    const [rows] = await pool.query(
-      `SELECT id, title, description, due_at, target_type, target_grade, attachment_url, created_at, updated_at
-       FROM homeworks
-       WHERE id = ?
-       LIMIT 1`,
-      [homeworkId]
-    );
+    const [[rows], [attachmentRows]] = await Promise.all([
+      pool.query(
+        `SELECT id, title, description, due_at, target_type, target_grade, attachment_url, created_at, updated_at
+         FROM homeworks
+         WHERE id = ?
+         LIMIT 1`,
+        [homeworkId]
+      ),
+      pool.query(
+        `SELECT id, image_url, created_at
+         FROM homework_attachments
+         WHERE homework_id = ?
+         ORDER BY id ASC`,
+        [homeworkId]
+      )
+    ]);
+
     if (rows.length === 0) {
       return res.status(404).json({ message: 'Không tìm thấy bài tập.' });
     }
-    return res.json({ homework: rows[0] });
+
+    const hw = rows[0];
+    const attachments =
+      attachmentRows.length > 0
+        ? attachmentRows
+        : hw.attachment_url
+          ? [{ id: 0, image_url: hw.attachment_url, created_at: hw.created_at }]
+          : [];
+
+    return res.json({
+      homework: {
+        ...hw,
+        attachments
+      }
+    });
   } catch (error) {
     console.error('Loi tai chi tiet BTVN:', error);
     return res.status(500).json({ message: 'Không thể tải chi tiết bài tập về nhà.' });
   }
 });
 
-// Giao BTVN moi
-router.post('/', uploadSingleImage, async (req, res) => {
+// Giao BTVN moi (ho tro dinh kem nhieu anh de bai toi da 10 anh)
+router.post('/', uploadHomeworkAttachments, async (req, res) => {
   const conn = await pool.getConnection();
-  let uploadedAttachment = null;
+  const uploadedAttachments = [];
   try {
     const title = String(req.body.title || '').trim();
     const description = String(req.body.description || '').trim();
@@ -455,13 +496,20 @@ router.post('/', uploadSingleImage, async (req, res) => {
       });
     }
 
-    if (req.file) {
-      uploadedAttachment = await uploadBufferToCloudinary(req.file.buffer, {
-        subFolder: 'de_btvn',
-        resourceType: 'image'
-      });
+    const incomingFiles = Array.isArray(req.files) ? req.files : [];
+    if (incomingFiles.length > 0) {
+      const results = await Promise.all(
+        incomingFiles.map((file) =>
+          uploadBufferToCloudinary(file.buffer, {
+            subFolder: 'de_btvn',
+            resourceType: 'image'
+          })
+        )
+      );
+      uploadedAttachments.push(...results);
     }
 
+    const firstAttachment = uploadedAttachments[0] || null;
     const now = getVietnamNow();
     await conn.beginTransaction();
 
@@ -475,26 +523,44 @@ router.post('/', uploadSingleImage, async (req, res) => {
         dueAt,
         targetType,
         targetType === 'grade' ? targetGrade : null,
-        uploadedAttachment ? uploadedAttachment.secureUrl : null,
-        uploadedAttachment ? uploadedAttachment.publicId : null,
+        firstAttachment ? firstAttachment.secureUrl : null,
+        firstAttachment ? firstAttachment.publicId : null,
         now,
         now
       ]
     );
 
     const homeworkId = hwRes.insertId;
+
+    if (uploadedAttachments.length > 0) {
+      const bulkAttachments = uploadedAttachments.map((att) => [
+        homeworkId,
+        att.secureUrl,
+        att.publicId,
+        now
+      ]);
+      await conn.query(
+        'INSERT INTO homework_attachments (homework_id, image_url, image_public_id, created_at) VALUES ?',
+        [bulkAttachments]
+      );
+    }
+
     const bulkTargets = targetStudents.map((stId) => [homeworkId, stId, 'pending']);
     await conn.query('INSERT INTO homework_targets (homework_id, student_id, status) VALUES ?', [bulkTargets]);
 
     await conn.commit();
+    const attachNote =
+      uploadedAttachments.length > 0 ? ` (kèm ${uploadedAttachments.length} ảnh đề bài)` : '';
     return res.status(201).json({
-      message: `Đã giao BTVN cho ${targetStudents.length} học sinh thành công.`,
+      message: `Đã giao BTVN cho ${targetStudents.length} học sinh thành công${attachNote}.`,
       homeworkId
     });
   } catch (error) {
     await conn.rollback();
-    if (uploadedAttachment) {
-      await deleteFromCloudinary(uploadedAttachment.publicId, 'image');
+    if (uploadedAttachments.length > 0) {
+      await Promise.allSettled(
+        uploadedAttachments.map((att) => deleteFromCloudinary(att.publicId, 'image'))
+      );
     }
     console.error('Loi giao BTVN:', error);
     return res.status(500).json({ message: error.message || 'Lỗi máy chủ khi giao bài tập về nhà.' });
@@ -506,27 +572,33 @@ router.post('/', uploadSingleImage, async (req, res) => {
 router.delete('/:id', async (req, res) => {
   try {
     const homeworkId = Number(req.params.id);
-    const [hws] = await pool.query('SELECT id, title, attachment_public_id FROM homeworks WHERE id = ? LIMIT 1', [
-      homeworkId
+    const [[hws], [hwAtts], [subImgs]] = await Promise.all([
+      pool.query('SELECT id, title, attachment_public_id FROM homeworks WHERE id = ? LIMIT 1', [homeworkId]),
+      pool.query('SELECT image_public_id FROM homework_attachments WHERE homework_id = ?', [homeworkId]),
+      pool.query(
+        `SELECT hsi.image_public_id, hsi.annotated_public_id
+         FROM homework_submission_images hsi
+         INNER JOIN homework_targets ht ON ht.id = hsi.homework_target_id
+         WHERE ht.homework_id = ?`,
+        [homeworkId]
+      )
     ]);
+
     if (hws.length === 0) {
       return res.status(404).json({ message: 'Không tìm thấy bài tập cần xóa.' });
     }
 
-    const [subImgs] = await pool.query(
-      `SELECT hsi.image_public_id, hsi.annotated_public_id
-       FROM homework_submission_images hsi
-       INNER JOIN homework_targets ht ON ht.id = hsi.homework_target_id
-       WHERE ht.homework_id = ?`,
-      [homeworkId]
-    );
-
     await pool.query('DELETE FROM homeworks WHERE id = ?', [homeworkId]);
 
-    const allPublicIds = [
-      hws[0].attachment_public_id,
-      ...subImgs.flatMap((x) => [x.image_public_id, x.annotated_public_id])
-    ].filter(Boolean);
+    const allPublicIds = Array.from(
+      new Set(
+        [
+          hws[0].attachment_public_id,
+          ...hwAtts.map((x) => x.image_public_id),
+          ...subImgs.flatMap((x) => [x.image_public_id, x.annotated_public_id])
+        ].filter(Boolean)
+      )
+    );
 
     Promise.allSettled(allPublicIds.map((pid) => deleteFromCloudinary(pid, 'image')));
 
